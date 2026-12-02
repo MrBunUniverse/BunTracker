@@ -25,7 +25,6 @@ import { isEqual } from '@react-hookz/deep-equal';
 import { flatTrackersAtom } from '@/store/app-store';
 import { demoModeAtom, DEMO_TRACKERS_SET } from '@/store/demo-trackers';
 import { useElectron } from '@/hooks/electron';
-import { openUrl } from '@/hooks/crossplatform';
 import { useOperatingMode } from '@/hooks/operating-mode';
 import { StatusBarTile } from '@/components/shell/StatusBarTile';
 import { useTopBarPopover } from '@/hooks/top-bar-popover';
@@ -36,12 +35,6 @@ import {
   useStatusBarMode,
 } from '@/components/shell/status-bar-mode';
 import { useFakeBpm } from '@/hooks/fake-bpm';
-import {
-  useSpeechDictation,
-  SUPPORTED_LANGUAGES,
-  DictationFormat,
-  DictationActivation,
-} from '@/hooks/use-speech-dictation';
 import { IconButton } from '@/components/commons/IconButton';
 import { SegmentedControl } from '@/components/commons/SegmentedControl';
 import { SettingGroup, SettingRow } from '@/components/commons/SettingRow';
@@ -63,28 +56,6 @@ const primaryButton =
   'inline-flex h-8 cursor-pointer select-none items-center justify-center rounded-[8px] bg-accent-background-20 px-3.5 text-ui-xs font-medium text-white transition-colors hover:bg-accent-background-40 active:scale-[0.98]';
 const ghostButton =
   'inline-flex h-8 cursor-pointer select-none items-center justify-center rounded-[8px] px-2.5 text-ui-xs font-medium text-background-20 transition-colors hover:bg-background-10/[0.08] hover:text-background-10';
-const dictateButton =
-  'flex h-10 w-full cursor-pointer select-none items-center justify-center gap-2 rounded-[10px] text-ui-xs font-medium transition-colors active:scale-[0.99]';
-
-function MicGlyph() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-      <line x1="12" y1="19" x2="12" y2="22" />
-    </svg>
-  );
-}
 
 const ZONE_STYLE = {
   resting: { label: 'Resting', className: 'text-status-success' },
@@ -256,9 +227,9 @@ function getShortTrackerName(
   return clean || 'Trk';
 }
 
-type BroadcastMode = 'pinned' | 'music' | 'bpm' | 'dictate';
+type BroadcastMode = 'pinned' | 'music' | 'bpm';
 
-const broadcastModes: BroadcastMode[] = ['dictate', 'pinned', 'music', 'bpm'];
+const broadcastModes: BroadcastMode[] = ['pinned', 'music', 'bpm'];
 const CHATBOX_PANEL_EXIT_MS = 240;
 
 // Per-tracker battery lines for the chatbox. Selected with deep equality, so the panel does not
@@ -319,8 +290,7 @@ export function ChatboxDropdown({
   const [isPanelMounted, setIsPanelMounted] = useState(false);
   const panelExitTimerRef = useRef<number | null>(null);
   const [view, setView] = useState<'main' | 'settings'>('main');
-  const [activeMode, setActiveMode] = useState<BroadcastMode>('dictate');
-  const [showApiKeyInput, setShowApiKeyInput] = useState(false);
+  const [activeMode, setActiveMode] = useState<BroadcastMode>('pinned');
   const [message, setMessage] = useState('');
   const [musicStyle, setMusicStyle] = useMusicStyle();
   const [heartStyle, setHeartStyle] = useHeartStyle();
@@ -390,54 +360,6 @@ export function ChatboxDropdown({
     setChatboxAppleMusicEnabled,
     sendChatboxCustomMessage,
   } = useOperatingMode();
-
-  const autoStickyTimerRef = useRef<number>(0);
-  const autoStickyTextRef = useRef('');
-  const floorAnchorTextRef = useRef<string | undefined>('');
-  const dictationStickySecondsRef = useRef(8);
-
-  const dictation = useSpeechDictation(
-    (msg) => {
-      sendChatboxCustomMessage(msg);
-    },
-    (text) => {
-      setChatboxCustomPinnedText(text);
-      setChatboxCustomPinnedEnabled(true);
-      autoStickyTextRef.current = text;
-      window.clearTimeout(autoStickyTimerRef.current);
-      const secs = dictationStickySecondsRef.current;
-      if (secs > 0) {
-        autoStickyTimerRef.current = window.setTimeout(() => {
-          // Only clear what auto-sticky wrote, not a note the user typed since.
-          if (floorAnchorTextRef.current === autoStickyTextRef.current) {
-            setChatboxCustomPinnedText('');
-          }
-        }, secs * 1000);
-      }
-    }
-  );
-  dictationStickySecondsRef.current = dictation.settings.stickySeconds;
-
-  const micSelect = (
-    <select
-      value={dictation.selectedInputId}
-      onChange={(e) => void dictation.selectInput(e.target.value)}
-      onFocus={() => dictation.refreshDevices()}
-      aria-label="Microphone"
-      title={dictation.nativeInputs ? 'Switches the Mac input' : undefined}
-      className={selectClass}
-    >
-      {!dictation.nativeInputs && (
-        <option value="default">Default microphone</option>
-      )}
-      {dictation.availableDevices.map((dev) => (
-        <option key={dev.deviceId} value={dev.deviceId}>
-          {dev.label}
-        </option>
-      ))}
-    </select>
-  );
-  floorAnchorTextRef.current = floorAnchor.chatboxCustomPinnedText;
 
   const isDemoMode = useAtomValue(demoModeAtom);
   // Re-renders only when a tracker connects, disconnects or its battery changes.
@@ -703,19 +625,16 @@ export function ChatboxDropdown({
   };
 
   const modeLabels: Record<BroadcastMode, string> = {
-    dictate: 'Voice',
     pinned: 'Sticky',
     music: 'Music',
     bpm: 'BPM',
   };
   const modeIsLive = (mode: BroadcastMode) =>
-    mode === 'dictate'
-      ? dictation.isListening
-      : mode === 'pinned'
-        ? floorAnchor.chatboxCustomPinnedEnabled
-        : mode === 'music'
-          ? floorAnchor.chatboxAppleMusicEnabled
-          : fakeBpm.enabled;
+    mode === 'pinned'
+      ? floorAnchor.chatboxCustomPinnedEnabled
+      : mode === 'music'
+        ? floorAnchor.chatboxAppleMusicEnabled
+        : fakeBpm.enabled;
 
   return (
     <div
@@ -918,8 +837,8 @@ export function ChatboxDropdown({
                       floorAnchor.chatboxEnabled
                     ) || (
                       <span className="font-sans text-ui-2xs italic text-background-30">
-                        Nothing is being broadcast. Use Voice, or switch on
-                        Sticky, Music or BPM.
+                        Nothing is being broadcast. Switch on Sticky, Music or
+                        BPM.
                       </span>
                     )}
                   </div>
@@ -943,142 +862,6 @@ export function ChatboxDropdown({
                 />
 
                 {/* Active mode: only the controls used while playing */}
-                {activeMode === 'dictate' && (
-                  <div className="flex flex-col gap-3">
-                    {dictation.error && (
-                      <div className="rounded-[8px] bg-status-critical/15 p-2.5 text-ui-2xs text-status-critical">
-                        {dictation.error}
-                        {/blocked|denied/i.test(dictation.error) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              (window as any).__TAURI_INTERNALS__?.invoke(
-                                'plugin:opener|open_url',
-                                {
-                                  url: 'x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition',
-                                }
-                              )
-                            }
-                            className="mt-2 block cursor-pointer font-medium underline"
-                          >
-                            Open System Settings
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {dictation.settings.activationMode === 'ptt' ? (
-                      <button
-                        type="button"
-                        onMouseDown={() => dictation.startListening()}
-                        onMouseUp={() => dictation.stopListening()}
-                        onTouchStart={() => dictation.startListening()}
-                        onTouchEnd={() => dictation.stopListening()}
-                        className={classNames(
-                          dictateButton,
-                          dictation.isListening
-                            ? 'bg-status-critical text-white'
-                            : 'bg-accent-background-20 text-white hover:bg-accent-background-40'
-                        )}
-                      >
-                        <MicGlyph />
-                        {dictation.isListening
-                          ? 'Release to send'
-                          : 'Hold to speak'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => dictation.toggleListening()}
-                        className={classNames(
-                          dictateButton,
-                          dictation.isListening
-                            ? 'bg-status-critical text-white'
-                            : 'bg-accent-background-20 text-white hover:bg-accent-background-40'
-                        )}
-                      >
-                        <MicGlyph />
-                        {dictation.isListening
-                          ? 'Stop listening'
-                          : 'Start dictation'}
-                      </button>
-                    )}
-
-                    <SettingRow label="Microphone">{micSelect}</SettingRow>
-                    {dictation.settings.engine === 'local' &&
-                      !dictation.nativeInputs &&
-                      dictation.settings.inputDeviceId !== 'default' && (
-                        <p className="text-ui-2xs text-background-30">
-                          Mac built-in speech always listens to the system
-                          default mic. Switch Engine to Groq to use this one.
-                        </p>
-                      )}
-
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between text-ui-2xs text-background-30">
-                        <span>
-                          {dictation.isListening
-                            ? 'Listening'
-                            : dictation.isProcessing
-                              ? 'Transcribing'
-                              : 'Microphone standby'}
-                        </span>
-                        <span className="tnum">{dictation.audioLevel}%</span>
-                      </div>
-                      <div className="h-1 w-full overflow-hidden rounded-full bg-background-10/[0.1]">
-                        <div
-                          className="h-full rounded-full bg-accent-background-20 transition-all duration-75"
-                          style={{ width: `${dictation.audioLevel}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {(dictation.finalTranscript ||
-                      dictation.interimTranscript ||
-                      dictation.translatedText) && (
-                      <div className="chatbox-widget flex flex-col gap-2">
-                        <div className="flex items-center justify-between text-ui-2xs text-background-30">
-                          <span>Recognized speech</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (dictation.translatedText) {
-                                setChatboxCustomPinnedText(
-                                  dictation.translatedText
-                                );
-                                setChatboxCustomPinnedEnabled(true);
-                              }
-                            }}
-                            className="cursor-pointer font-medium text-accent-background-10 hover:underline"
-                          >
-                            Pin as sticky
-                          </button>
-                        </div>
-                        <div className="text-ui-xs text-background-10">
-                          {dictation.finalTranscript ||
-                            dictation.interimTranscript ||
-                            '—'}
-                        </div>
-                        {dictation.translatedText &&
-                          dictation.settings.targetLanguage !== 'none' && (
-                            <div className="text-ui-xs text-accent-background-10">
-                              {dictation.translatedText}
-                            </div>
-                          )}
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => dictation.sendCurrentPreview()}
-                            className={primaryButton}
-                          >
-                            Send to chatbox
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 {activeMode === 'pinned' && (
                   <div className="flex flex-col gap-2">
                     <SettingGroup title="Sticky status">
@@ -1305,160 +1088,6 @@ export function ChatboxDropdown({
               </div>
 
               <div className="chatbox-body flex min-h-0 flex-1 flex-col gap-5">
-                <SettingGroup title="Voice">
-                  <SettingRow label="Engine">
-                    <select
-                      value={dictation.settings.engine}
-                      onChange={(e) =>
-                        dictation.setEngine(e.target.value as 'local' | 'cloud')
-                      }
-                      aria-label="Speech engine"
-                      className={selectClass}
-                    >
-                      <option value="local">
-                        Mac built-in (free, on-device)
-                      </option>
-                      <option value="cloud">Groq Whisper v3 Turbo</option>
-                    </select>
-                  </SettingRow>
-                  {dictation.settings.engine === 'cloud' && (
-                    <SettingRow
-                      stacked
-                      label="Groq API key"
-                      value={
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openUrl('https://console.groq.com/keys')
-                          }
-                          className="cursor-pointer text-ui-2xs font-medium text-accent-background-10 hover:underline"
-                        >
-                          Get a free key
-                        </button>
-                      }
-                    >
-                      <div className="flex items-center gap-2">
-                        <input
-                          type={showApiKeyInput ? 'text' : 'password'}
-                          value={dictation.settings.groqApiKey}
-                          onChange={(e) =>
-                            dictation.setGroqApiKey(e.target.value)
-                          }
-                          placeholder="gsk_..."
-                          aria-label="Groq API key"
-                          className={classNames(
-                            textInput,
-                            'flex-grow font-mono'
-                          )}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowApiKeyInput(!showApiKeyInput)}
-                          className={ghostButton}
-                        >
-                          {showApiKeyInput ? 'Hide' : 'Show'}
-                        </button>
-                      </div>
-                    </SettingRow>
-                  )}
-                  <SettingRow label="Microphone">{micSelect}</SettingRow>
-                  <SettingRow label="Translate speech">
-                    <select
-                      value={dictation.settings.targetLanguage}
-                      onChange={(e) =>
-                        dictation.setTargetLanguage(e.target.value)
-                      }
-                      aria-label="Translate speech to"
-                      className={selectClass}
-                    >
-                      {SUPPORTED_LANGUAGES.map((lang) => (
-                        <option key={lang.code} value={lang.code}>
-                          {lang.label}
-                        </option>
-                      ))}
-                    </select>
-                  </SettingRow>
-                  <SettingRow label="Format">
-                    <select
-                      value={dictation.settings.format}
-                      onChange={(e) =>
-                        dictation.setFormat(e.target.value as DictationFormat)
-                      }
-                      aria-label="Output format"
-                      className={selectClass}
-                    >
-                      <option value="translation_only">Translation only</option>
-                      <option value="bilingual">Bilingual</option>
-                      <option value="original_only">Original voice</option>
-                    </select>
-                  </SettingRow>
-                  <SettingRow label="Activation">
-                    <select
-                      value={dictation.settings.activationMode}
-                      onChange={(e) =>
-                        dictation.setActivationMode(
-                          e.target.value as DictationActivation
-                        )
-                      }
-                      aria-label="Activation mode"
-                      className={selectClass}
-                    >
-                      <option value="toggle">Toggle (click)</option>
-                      <option value="ptt">Push to talk</option>
-                    </select>
-                  </SettingRow>
-                  <SettingRow
-                    label="Auto-send to chatbox"
-                    description="Send automatically on voice pause"
-                  >
-                    <Toggle
-                      checked={dictation.settings.autoSend}
-                      onChange={dictation.setAutoSend}
-                      label="Auto-send to chatbox"
-                    />
-                  </SettingRow>
-                  {dictation.settings.engine === 'local' && (
-                    <SettingRow
-                      label="Fast mode"
-                      description="Send ~0.7s after you stop talking; may cut off long pauses"
-                    >
-                      <Toggle
-                        checked={dictation.settings.fastMode}
-                        onChange={dictation.setFastMode}
-                        label="Fast mode"
-                      />
-                    </SettingRow>
-                  )}
-                  <SettingRow
-                    label="Auto sticky note"
-                    description="Pin what you said and its translation"
-                  >
-                    <Toggle
-                      checked={dictation.settings.autoSticky}
-                      onChange={dictation.setAutoSticky}
-                      label="Auto sticky note"
-                    />
-                  </SettingRow>
-                  {dictation.settings.autoSticky && (
-                    <SettingRow label="Sticky disappears">
-                      <select
-                        value={dictation.settings.stickySeconds}
-                        onChange={(e) =>
-                          dictation.setStickySeconds(Number(e.target.value))
-                        }
-                        aria-label="Sticky disappears after"
-                        className={selectClass}
-                      >
-                        <option value={5}>After 5 seconds</option>
-                        <option value={8}>After 8 seconds</option>
-                        <option value={15}>After 15 seconds</option>
-                        <option value={30}>After 30 seconds</option>
-                        <option value={0}>Never</option>
-                      </select>
-                    </SettingRow>
-                  )}
-                </SettingGroup>
-
                 <SettingGroup title="Chatbox">
                   <SettingRow
                     label="Battery in chatbox"

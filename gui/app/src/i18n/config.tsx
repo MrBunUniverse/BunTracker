@@ -72,8 +72,9 @@ export function AppLocalizationProvider(props: AppLocalizationProviderProps) {
     );
     setCurrentLocales([currentLocale]);
 
-    const overrideFile =
-      electron.isElectron && (await electron.api.i18nOverride());
+    const overrideFile = electron.isElectron
+      ? await electron.api.i18nOverride()
+      : null;
 
     const currentLocaleFile: [string, string] = overrideFile
       ? [currentLocale, overrideFile]

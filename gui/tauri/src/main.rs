@@ -17,7 +17,6 @@ use tauri_plugin_opener::OpenerExt;
 // Injected before the page loads. Provides window.electronAPI, the same surface Electron's preload exposes.
 const SHIM: &str = include_str!("../shim/electron-shim.js");
 
-mod audio_input;
 mod bridge_python;
 mod migration;
 mod server_process;
@@ -144,7 +143,9 @@ async fn restart_server(app: AppHandle) -> Result<(), String> {
 
 // ---- ESP32 dongle bridge (the Dongle popup's Start button) ----
 
-const BRIDGE_MATCH: &str = "esp32-dongle/bridge.py";
+const RELATIVE_BRIDGE: &str = "tools/esp32-dongle/bridge.py";
+const BRIDGE_PGREP_NEEDLE: &str = "esp32-dongle/bridge.py";
+const BRIDGE_STATS_PORT: u16 = 6970;
 
 enum BridgeStart {
     Started(String),
@@ -152,67 +153,74 @@ enum BridgeStart {
     NotPluggedIn,
 }
 
-fn spawn_dongle_bridge(log: &Path) -> Result<BridgeStart, String> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    let root = server_process::main_checkout()?;
-    let bridge = root.join("tools/esp32-dongle/bridge.py");
-    if !bridge.is_file() {
-        return Err(format!("No bridge at {}", bridge.display()));
+fn contains_arg_token(command: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
     }
-    let running = Command::new("/usr/bin/pgrep")
-        .args(["-f", BRIDGE_MATCH])
-        .stdout(Stdio::null())
-        .status();
-    if matches!(running, Ok(s) if s.success()) {
-        return Ok(BridgeStart::AlreadyRunning);
+    let mut start = 0;
+    while let Some(offset) = command[start..].find(needle) {
+        let idx = start + offset;
+        let end = idx + needle.len();
+        let before_ok = idx == 0 || command[..idx].ends_with(char::is_whitespace);
+        let after_ok = end == command.len() || command[end..].starts_with(char::is_whitespace);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
     }
-    // The ESP32's USB serial chip shows up as cu.usbserial* (CH340, Apple driver), cu.wchusbserial* (WCH driver) or cu.usbmodem*.
-    let mut ports: Vec<String> = fs::read_dir("/dev")
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("cu.usbserial") || n.starts_with("cu.usbmodem") || n.starts_with("cu.wchusbserial"))
-        .map(|n| format!("/dev/{n}"))
-        .collect();
-    ports.sort();
-    let Some(port) = ports.into_iter().next() else {
-        return Ok(BridgeStart::NotPluggedIn);
-    };
-    let python = bridge_python::find()?;
-
-    fs::create_dir_all(log).map_err(|e| e.to_string())?;
-    let out = fs::File::create(log.join("bridge.log")).map_err(|e| e.to_string())?;
-    let err = out.try_clone().map_err(|e| e.to_string())?;
-    Command::new(python)
-        .arg("-u")
-        .arg(&bridge)
-        .args(["--port", &port])
-        .current_dir(&root)
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err)
-        // Own process group, so quitting the app leaves the bridge running.
-        .process_group(0)
-        .spawn()
-        .map(|mut child| {
-            // Reap the child if it exits while this app is still running, so it doesn't sit as a zombie.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            BridgeStart::Started(port)
-        })
-        .map_err(|e| format!("Couldn't start the bridge: {e}"))
+    false
 }
 
-fn matches_bridge_command(command: &str, needle: &str) -> bool {
-    !needle.is_empty() && command.contains(needle)
+fn same_directory(cwd: &str, root: &Path) -> bool {
+    if cwd.is_empty() {
+        return false;
+    }
+    Path::new(cwd) == root
+        || Path::new(cwd)
+            .canonicalize()
+            .ok()
+            .zip(root.canonicalize().ok())
+            .is_some_and(|(cwd, root)| cwd == root)
 }
 
-fn bridge_pids_matching(needle: &str) -> Result<Vec<u32>, String> {
+fn matches_bridge_command(command: &str, cwd: &str, root: &Path) -> bool {
+    let bridge = root.join(RELATIVE_BRIDGE);
+    if contains_arg_token(command, &bridge.to_string_lossy()) {
+        return true;
+    }
+    if let Ok(canon_root) = root.canonicalize() {
+        let canon_bridge = canon_root.join(RELATIVE_BRIDGE);
+        if canon_bridge != bridge && contains_arg_token(command, &canon_bridge.to_string_lossy()) {
+            return true;
+        }
+    }
+    if same_directory(cwd, root) {
+        let dot_relative = format!("./{RELATIVE_BRIDGE}");
+        return contains_arg_token(command, RELATIVE_BRIDGE)
+            || contains_arg_token(command, &dot_relative);
+    }
+    false
+}
+
+fn process_cwd(pid: u32) -> Option<String> {
+    let out = std::process::Command::new("/usr/sbin/lsof")
+        .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix('n'))
+        .map(String::from)
+}
+
+fn bridge_pids(root: &Path) -> Result<Vec<u32>, String> {
     use std::process::Command;
 
     let candidates = Command::new("/usr/bin/pgrep")
-        .args(["-f", needle])
+        .args(["-f", BRIDGE_PGREP_NEEDLE])
         .output()
         .map_err(|e| e.to_string())?;
     if candidates.status.code() == Some(1) {
@@ -240,13 +248,116 @@ fn bridge_pids_matching(needle: &str) -> Result<Vec<u32>, String> {
         if !ps.status.success() {
             continue;
         }
-        if let Ok(cmd) = String::from_utf8(ps.stdout) {
-            if matches_bridge_command(&cmd, needle) {
-                matched.push(pid);
-            }
+        let Ok(cmd) = String::from_utf8(ps.stdout) else {
+            continue;
+        };
+        let cwd = process_cwd(pid).unwrap_or_default();
+        if matches_bridge_command(&cmd, &cwd, root) {
+            matched.push(pid);
         }
     }
     Ok(matched)
+}
+
+fn probe_bridge_stats(addr: std::net::SocketAddr, timeout: std::time::Duration) -> bool {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    if stream
+        .write_all(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 64];
+    let Ok(n) = stream.read(&mut buf) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let status_line = head.lines().next().unwrap_or("");
+    status_line.starts_with("HTTP/") && status_line.contains(" 200")
+}
+
+fn wait_for_bridge_ready(
+    child: &mut std::process::Child,
+    addr: std::net::SocketAddr,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+
+    const POLL: Duration = Duration::from_millis(100);
+    const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!(
+                "Dongle bridge exited before becoming ready ({status}). Check bridge.log."
+            ));
+        }
+        if probe_bridge_stats(addr, PROBE_TIMEOUT) {
+            return Ok(());
+        }
+        std::thread::sleep(POLL);
+    }
+    Err(format!(
+        "Dongle bridge did not respond on http://{addr} within {}s. Check bridge.log.",
+        timeout.as_secs()
+    ))
+}
+
+fn spawn_dongle_bridge(log: &Path) -> Result<BridgeStart, String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let root = server_process::main_checkout()?;
+    let bridge = root.join(RELATIVE_BRIDGE);
+    if !bridge.is_file() {
+        return Err(format!("No bridge at {}", bridge.display()));
+    }
+    if !bridge_pids(&root)?.is_empty() {
+        return Ok(BridgeStart::AlreadyRunning);
+    }
+    // The ESP32's USB serial chip shows up as cu.usbserial* (CH340, Apple driver), cu.wchusbserial* (WCH driver) or cu.usbmodem*.
+    let mut ports: Vec<String> = fs::read_dir("/dev")
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("cu.usbserial") || n.starts_with("cu.usbmodem") || n.starts_with("cu.wchusbserial"))
+        .map(|n| format!("/dev/{n}"))
+        .collect();
+    ports.sort();
+    let Some(port) = ports.into_iter().next() else {
+        return Ok(BridgeStart::NotPluggedIn);
+    };
+    let python = bridge_python::find()?;
+
+    fs::create_dir_all(log).map_err(|e| e.to_string())?;
+    let out = fs::File::create(log.join("bridge.log")).map_err(|e| e.to_string())?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+    let mut child = Command::new(python)
+        .arg("-u")
+        .arg(&bridge)
+        .args(["--port", &port])
+        .current_dir(&root)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        // Own process group, so quitting the app leaves the bridge running.
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("Couldn't start the bridge: {e}"))?;
+
+    let stats_addr: std::net::SocketAddr = ([127, 0, 0, 1], BRIDGE_STATS_PORT).into();
+    let ready = wait_for_bridge_ready(&mut child, stats_addr, std::time::Duration::from_secs(5));
+    // Reap the child if it exits while this app is still running, so it doesn't sit as a zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    ready?;
+    Ok(BridgeStart::Started(port))
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -316,7 +427,8 @@ fn stop_pids(pids: &[u32], timeout: std::time::Duration) -> Result<(), String> {
 }
 
 fn restart_dongle_bridge_impl(log: &Path) -> Result<BridgeStart, String> {
-    let pids = bridge_pids_matching(BRIDGE_MATCH)?;
+    let root = server_process::main_checkout()?;
+    let pids = bridge_pids(&root)?;
     stop_pids(&pids, std::time::Duration::from_secs(3))?;
     spawn_dongle_bridge(log)
 }
@@ -492,16 +604,22 @@ fn open_path(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-// Same allowlist as the Electron OPEN_URL handler.
+// Explicit allowlist of URLs the GUI is allowed to open in the system browser/handler.
 fn is_allowed_url(url: &str) -> bool {
-    if url.starts_with("steam://") || url == "ms-settings:network"
+    if url.starts_with("steam://")
+        || url == "ms-settings:network"
         || url == "https://discord.com/users/390812634481688576"
     {
         return true;
     }
     if let Some(rest) = url.strip_prefix("https://") {
-        let host = rest.split('/').next().unwrap_or("");
-        return host == "slimevr.dev" || host.ends_with(".slimevr.dev");
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.is_empty() || authority.contains('@') {
+            return false;
+        }
+        return authority == "slimevr.dev"
+            || authority.ends_with(".slimevr.dev")
+            || authority == "github.com";
     }
     false
 }
@@ -649,7 +767,10 @@ fn publish_zoom(window: &WebviewWindow, index: usize) {
 }
 
 fn apply_zoom(app: &AppHandle, index: usize) -> tauri::Result<()> {
-    *app.state::<ZoomIndex>().0.lock().unwrap() = index;
+    *app.state::<ZoomIndex>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = index;
     if let Some(window) = app.get_webview_window("main") {
         window.set_zoom(ZOOM_STEPS[index])?;
         publish_zoom(&window, index);
@@ -754,7 +875,11 @@ fn main() {
                 // A reload (Cmd+R or Vite) starts a fresh page, so it needs the zoom again.
                 .on_page_load(|window, payload| {
                     if payload.event() == PageLoadEvent::Finished {
-                        let index = *window.state::<ZoomIndex>().0.lock().unwrap();
+                        let index = *window
+                            .state::<ZoomIndex>()
+                            .0
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
                         publish_zoom(&window, index);
                     }
                 });
@@ -780,11 +905,20 @@ fn main() {
             window.on_window_event(move |event| match event {
                 tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                     if let Some(g) = current_geometry(&tracked) {
-                        *geometry_handle.state::<WindowGeometry>().0.lock().unwrap() = Some(g);
+                        *geometry_handle
+                            .state::<WindowGeometry>()
+                            .0
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(g);
                     }
                 }
                 tauri::WindowEvent::CloseRequested { .. } => {
-                    if let Some(g) = *geometry_handle.state::<WindowGeometry>().0.lock().unwrap() {
+                    if let Some(g) = *geometry_handle
+                        .state::<WindowGeometry>()
+                        .0
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                    {
                         let _ = save_window(&geometry_handle, g);
                     }
                 }
@@ -844,7 +978,11 @@ fn main() {
             Ok(())
         })
         .on_menu_event(|app, event| {
-            let index = *app.state::<ZoomIndex>().0.lock().unwrap();
+            let index = *app
+                .state::<ZoomIndex>()
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let next = match event.id().as_ref() {
                 "zoom-in" => (index + 1).min(ZOOM_STEPS.len() - 1),
                 "zoom-out" => index.saturating_sub(1),
@@ -877,15 +1015,18 @@ fn main() {
             streamcast::streamcast_command,
             streamcast::streamcast_open,
             streamcast::streamcast_locate,
-            audio_input::audio_inputs,
-            audio_input::set_audio_input,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Bun Tracker")
         .run(|app, event| {
             // Quitting (Cmd+Q) saves the last size and spot too, not only closing the window.
             if let tauri::RunEvent::Exit = event {
-                if let Some(g) = *app.state::<WindowGeometry>().0.lock().unwrap() {
+                if let Some(g) = *app
+                    .state::<WindowGeometry>()
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                {
                     let _ = save_window(app, g);
                 }
             }
@@ -899,19 +1040,76 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn matches_only_bridge_command() {
+    fn matches_only_this_checkouts_bridge_command() {
+        let root = Path::new("/Projects/SlimeVR Server");
         assert!(matches_bridge_command(
-            "/opt/homebrew/bin/python3 -u /Users/me/repo/tools/esp32-dongle/bridge.py --port /dev/cu.usbserial-110",
-            BRIDGE_MATCH,
+            "/opt/homebrew/bin/python3 -u /Projects/SlimeVR Server/tools/esp32-dongle/bridge.py --port /dev/cu.usbserial-110",
+            "/elsewhere",
+            root,
         ));
         assert!(matches_bridge_command(
+            "python3 tools/esp32-dongle/bridge.py --port /dev/cu.usbserial-110",
+            "/Projects/SlimeVR Server",
+            root,
+        ));
+        assert!(matches_bridge_command(
+            "python3 ./tools/esp32-dongle/bridge.py",
+            "/Projects/SlimeVR Server",
+            root,
+        ));
+        // Another checkout's bridge must never match.
+        assert!(!matches_bridge_command(
+            "/opt/homebrew/bin/python3 -u /Projects/Other Checkout/tools/esp32-dongle/bridge.py --port /dev/cu.usbserial-110",
+            "/Projects/SlimeVR Server",
+            root,
+        ));
+        assert!(!matches_bridge_command(
             "python3 tools/esp32-dongle/bridge.py",
-            BRIDGE_MATCH,
+            "/Projects/Other Checkout",
+            root,
         ));
-        assert!(!matches_bridge_command("python3 -u other.py", BRIDGE_MATCH));
-        assert!(!matches_bridge_command("python3 bridge.py", BRIDGE_MATCH));
-        assert!(!matches_bridge_command("python3", BRIDGE_MATCH));
-        assert!(!matches_bridge_command("anything", ""));
+        // Suffix/prefix tricks and unrelated scripts must not match.
+        assert!(!matches_bridge_command(
+            "python3 /Projects/SlimeVR Server/tools/esp32-dongle/bridge.py.bak",
+            "/Projects/SlimeVR Server",
+            root,
+        ));
+        assert!(!matches_bridge_command(
+            "python3 -u other.py",
+            "/Projects/SlimeVR Server",
+            root,
+        ));
+        assert!(!matches_bridge_command(
+            "python3 bridge.py",
+            "/Projects/SlimeVR Server",
+            root,
+        ));
+    }
+
+    #[test]
+    fn is_allowed_url_enforces_explicit_allowlist() {
+        // Allowed URLs used in the GUI
+        assert!(is_allowed_url("https://docs.slimevr.dev"));
+        assert!(is_allowed_url("https://docs.slimevr.dev/tools/vrchat-config.html"));
+        assert!(is_allowed_url("https://slimevr.dev"));
+        assert!(is_allowed_url("https://github.com/SlimeVR/SlimeVR-Tracker-ESP/releases"));
+        assert!(is_allowed_url("https://github.com"));
+        assert!(is_allowed_url("https://discord.com/users/390812634481688576"));
+        assert!(is_allowed_url("steam://run/250820"));
+        assert!(is_allowed_url("ms-settings:network"));
+
+        // Disallowed URLs and spoofing attempts
+        assert!(!is_allowed_url("http://github.com/SlimeVR/SlimeVR-Tracker-ESP"));
+        assert!(!is_allowed_url("http://docs.slimevr.dev"));
+        assert!(!is_allowed_url("https://evilgithub.com/foo"));
+        assert!(!is_allowed_url("https://sub.github.com/foo"));
+        assert!(!is_allowed_url("https://evilslimevr.dev/foo"));
+        assert!(!is_allowed_url("https://evil.com@github.com/foo"));
+        assert!(!is_allowed_url("https://evil.com@slimevr.dev/foo"));
+        assert!(!is_allowed_url("https://console.groq.com/keys"));
+        assert!(!is_allowed_url("https://discord.com/users/000000"));
+        assert!(!is_allowed_url("javascript:alert(1)"));
+        assert!(!is_allowed_url("file:///etc/passwd"));
     }
 
     #[test]

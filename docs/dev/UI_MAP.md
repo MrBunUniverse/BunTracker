@@ -16,7 +16,7 @@ Routes are defined in `src/App.tsx`. Design direction is in `docs/dev/DESIGN.md`
 | Other shell controls | `src/components/shell/{QuestTargetIPPill,RefreshTrackersButton,VersionTag}.tsx` | |
 | Native shell | `../tauri/src/main.rs`, `../tauri/shim/electron-shim.js`, `../shared/electron-api.ts` | Tauri commands, the `window.electronAPI` shim, its types |
 | Layouts | `src/components/MainLayout.tsx` (+ `.scss`), `EmptyLayout.tsx`, `src/AppLayout.tsx` | Grid shell for main routes |
-| Broadcast / VRChat chatbox | `src/components/broadcast/ChatboxDropdown.tsx` (+ `.scss`) | Voice, sticky, music, BPM tabs; battery broadcast |
+| Broadcast / VRChat chatbox | `src/components/broadcast/ChatboxDropdown.tsx` (+ `.scss`) | Sticky, music, BPM tabs; battery broadcast |
 | Reset toolbar | `src/components/Toolbar.tsx` | `Toolbar`, `ResetActionsGroup`, `BasicResetButton` |
 | App-level modals | `src/components/{SerialDetectionModal,UnknownDeviceModal,VersionUpdateModal,TrackersStillOnModal,TrayOrExitModal}.tsx` | |
 

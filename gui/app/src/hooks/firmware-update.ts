@@ -23,17 +23,27 @@ const todaysRange = (deployData: [number, Date][]): number => {
 };
 
 const checkUserCanUpdate = async (uuid: string, url: string, fwVersion: string) => {
-  const deployDataJson = JSON.parse(
-    (await cacheWrap(
-      `firmware-${fwVersion}-deploy`,
-      async () =>
-        JSON.stringify(
-          await window.electronAPI.ghGet({ type: 'asset', url }).catch(() => null)
-        ),
-      60 * 60 * 1000
-    )) || 'null'
-  );
-  if (!deployDataJson) return false;
+  let deployDataJson: unknown = null;
+  try {
+    deployDataJson = JSON.parse(
+      (await cacheWrap(
+        `firmware-${fwVersion}-deploy`,
+        async () =>
+          JSON.stringify(
+            await window.electronAPI.ghGet({ type: 'asset', url }).catch(() => null)
+          ),
+        60 * 60 * 1000
+      )) || 'null'
+    );
+  } catch {
+    return false;
+  }
+  if (
+    !deployDataJson ||
+    typeof deployDataJson !== 'object' ||
+    Array.isArray(deployDataJson)
+  )
+    return false;
 
   const deployData = (
     Object.entries(deployDataJson).map(([key, val]) => {
@@ -63,28 +73,35 @@ export async function fetchCurrentFirmwareRelease(
 ): Promise<FirmwareRelease | null> {
   if (!window.electronAPI) return null;
 
-  const releases: any[] | null = JSON.parse(
-    (await cacheWrap(
-      'firmware-releases',
-      async () =>
-        JSON.stringify(
-          await window.electronAPI.ghGet({ type: 'fw-releases' }).catch(() => null)
-        ),
-      60 * 60 * 1000
-    )) || 'null'
-  );
-  if (!releases) return null;
+  let releases: unknown = null;
+  try {
+    releases = JSON.parse(
+      (await cacheWrap(
+        'firmware-releases',
+        async () =>
+          JSON.stringify(
+            await window.electronAPI.ghGet({ type: 'fw-releases' }).catch(() => null)
+          ),
+        60 * 60 * 1000
+      )) || 'null'
+    );
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(releases)) return null;
 
-  const processedReleses = [];
+  const processedReleses: FirmwareRelease[] = [];
   for (const release of releases) {
+    if (!release || typeof release !== 'object' || !Array.isArray(release.assets))
+      continue;
     const fwAsset = firstAsset(release.assets, 'BOARD_SLIMEVR-firmware.bin');
     const fw12Asset = firstAsset(release.assets, 'BOARD_SLIMEVR_V1_2-firmware.bin');
     const deployAsset = firstAsset(release.assets, 'deploy.json');
     if (
-      !release.assets ||
       !deployAsset ||
       (!fwAsset && !fw12Asset) ||
-      release.prerelease
+      release.prerelease ||
+      typeof release.tag_name !== 'string'
     )
       continue;
 
@@ -98,27 +115,33 @@ export async function fetchCurrentFirmwareRelease(
       deployAsset.browser_download_url,
       version
     );
+    const firmwareFiles: FirmwareRelease['firmwareFiles'] = {};
+    if (fwAsset) {
+      firmwareFiles[BoardType.SLIMEVR] = {
+        url: fwAsset.browser_download_url,
+        digest: fwAsset.digest,
+      };
+    }
+    if (fw12Asset) {
+      firmwareFiles[BoardType.SLIMEVR_V1_2] = {
+        url: fw12Asset.browser_download_url,
+        digest: fw12Asset.digest,
+      };
+    }
     processedReleses.push({
       name: release.name,
       version,
       changelog: release.body,
-      firmwareFiles: {
-        [BoardType.SLIMEVR]: {
-          url: fwAsset.browser_download_url,
-          digest: fwAsset.digest,
-        },
-        [BoardType.SLIMEVR_V1_2]: {
-          url: fw12Asset.browser_download_url,
-          digest: fw12Asset.digest,
-        },
-      },
+      firmwareFiles,
       userCanUpdate,
     });
 
     if (userCanUpdate) break; // Stop early if we found one valid update. No need to download more
   }
   return (
-    processedReleses.find(({ userCanUpdate }) => userCanUpdate) ?? processedReleses[0]
+    processedReleses.find(({ userCanUpdate }) => userCanUpdate) ??
+    processedReleses[0] ??
+    null
   );
 }
 

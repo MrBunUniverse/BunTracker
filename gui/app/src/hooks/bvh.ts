@@ -34,8 +34,11 @@ export function useBHV() {
           ],
           defaultPath: 'bvh-recording.bvh',
         });
-        record.path = open.filePath;
         setState('idle');
+        if (open.canceled || !open.filePath) {
+          return;
+        }
+        record.path = open.filePath;
       }
     }
 

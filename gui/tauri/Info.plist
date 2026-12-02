@@ -4,9 +4,5 @@
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Bun Tracker reads the song playing in Apple Music to show it in the VRChat chatbox.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Bun Tracker listens to your voice for the VRChat chatbox dictation.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Bun Tracker transcribes your voice on-device for the VRChat chatbox.</string>
 </dict>
 </plist>

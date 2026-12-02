@@ -92,12 +92,26 @@ SPIKE_MS = 100  # round trip above this is logged as a spike
 SNAPSHOT = {}  # latest stats, swapped whole by the bridge loop and served to the GUI
 
 
+ALLOWED_STATS_ORIGINS = frozenset(
+    {
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    }
+)
+
+
 class StatsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         body = json.dumps(SNAPSHOT).encode()
+        origin = self.headers.get("Origin")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        if origin in ALLOWED_STATS_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)

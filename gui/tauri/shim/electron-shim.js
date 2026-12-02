@@ -46,12 +46,16 @@
     ghGet: async (options) => {
       if (options.type === 'fw-releases') {
         const res = await fetch(GH_API_RELEASES);
-        return res.json();
+        if (!res.ok) return null;
+        const data = await res.json();
+        return Array.isArray(data) ? data : null;
       }
       if (options.type === 'asset') {
         if (!options.url.startsWith(GH_RELEASES_PREFIX)) return null;
         const res = await fetch(options.url);
-        return res.json();
+        if (!res.ok) return null;
+        const data = await res.json();
+        return data && typeof data === 'object' ? data : null;
       }
       return null;
     },
@@ -62,8 +66,6 @@
     restartServer: () => invoke('restart_server'),
     startDongleBridge: () => invoke('start_dongle_bridge'),
     restartDongleBridge: () => invoke('restart_dongle_bridge'),
-    audioInputs: () => invoke('audio_inputs'),
-    setAudioInput: (uid) => invoke('set_audio_input', { uid }),
     streamCast: {
       status: () => invoke('streamcast_status'),
       command: (command) => invoke('streamcast_command', { command }),

@@ -22,7 +22,7 @@ export type SaveDialogOptions = {
 
 export type SaveDialogReturnValue = {
   canceled: boolean;
-  filePath: string;
+  filePath: string | null;
 };
 
 export type ServerStatusEvent = {
@@ -182,7 +182,7 @@ export interface IElectronAPI {
   toggleMaximize: () => void;
   showDecorations: (decorations: boolean) => void;
   setTranslations: (translations: Record<string, string>) => void;
-  i18nOverride: () => Promise<string | false>;
+  i18nOverride: () => Promise<string | null>;
   getStorage: (type: 'settings' | 'cache') => Promise<CrossStorage>;
   openDialog: (options: OpenDialogOptions) => Promise<OpenDialogReturnValue>;
   saveDialog: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>;
@@ -213,15 +213,6 @@ export interface IElectronAPI {
   onTrayElevationReset?: (cb: () => void) => () => void;
   /** Tauri shell: control bridge to the Quest StreamCast app. */
   streamCast?: StreamCastApi;
-  requestMicrophoneAccess?: () => Promise<boolean>;
-  /** Tauri shell (macOS): recording-capable audio devices, including virtual ones. */
-  audioInputs?: () => Promise<{ uid: string; name: string; isDefault: boolean }[]>;
-  /** Makes the device with this CoreAudio UID the Mac's default input. */
-  setAudioInput?: (uid: string) => Promise<void>;
-  transcribeNativeSpeech?: (data: {
-    audioBase64: string;
-    language?: string;
-  }) => Promise<{ success: boolean; text?: string; error?: string }>;
 }
 
 declare global {

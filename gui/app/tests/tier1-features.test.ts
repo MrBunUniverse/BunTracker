@@ -532,57 +532,6 @@ describe('Tier 1: Feature Coverage (F1 - F8)', () => {
       assert.ok(opModeFile.includes('skeletonHeight.chatboxOnly'));
     });
 
-    it('F7.9: verifies Speech Dictation message formatting across bilingual, translation-only, and original modes', async () => {
-      const { formatDictationMessage, SUPPORTED_LANGUAGES } =
-        await import('../src/hooks/use-speech-dictation.ts');
-      assert.ok(SUPPORTED_LANGUAGES.length > 5);
-      assert.ok(SUPPORTED_LANGUAGES.some((l) => l.code === 'ja'));
-      assert.ok(SUPPORTED_LANGUAGES.some((l) => l.code === 'th'));
-
-      // Translation Only
-      const transOnly = formatDictationMessage(
-        'Hello',
-        'こんにちは',
-        'translation_only',
-        'en',
-        'ja'
-      );
-      assert.equal(transOnly, 'こんにちは');
-
-      // Bilingual
-      const bilingual = formatDictationMessage(
-        'Hello',
-        'こんにちは',
-        'bilingual',
-        'en',
-        'ja'
-      );
-      assert.equal(bilingual, '[EN] Hello ➔ [JA] こんにちは');
-
-      // Original Only
-      const origOnly = formatDictationMessage(
-        'Hello',
-        'こんにちは',
-        'original_only',
-        'en',
-        'ja'
-      );
-      assert.equal(origOnly, 'Hello');
-    });
-
-    it('F7.10: verifies TopBar Chatbox HUD integrates Voice Dictation tab and Cloud Whisper processing', () => {
-      const topBarFile = fs.readFileSync(
-        path.join(GUI_ROOT, 'src', 'components', 'broadcast', 'ChatboxDropdown.tsx'),
-        'utf-8'
-      );
-      assert.ok(topBarFile.includes('useSpeechDictation'));
-      assert.ok(topBarFile.includes("activeMode === 'dictate'"));
-      assert.ok(topBarFile.includes('Groq Whisper v3 Turbo'));
-      assert.ok(topBarFile.includes('Translate speech'));
-      assert.ok(topBarFile.includes('dictation.audioLevel'));
-      assert.ok(topBarFile.includes('Auto-send to chatbox'));
-    });
-
     it('F7.11: verifies redesigned Broadcast HUD hero bubble, unified quick-send composer, and compact telemetry footer', () => {
       const topBarFile = fs.readFileSync(
         path.join(GUI_ROOT, 'src', 'components', 'broadcast', 'ChatboxDropdown.tsx'),
@@ -593,15 +542,6 @@ describe('Tier 1: Feature Coverage (F1 - F8)', () => {
       assert.ok(topBarFile.includes('<span>Preview</span>'));
       assert.ok(topBarFile.includes('aria-label="One-off message"'));
       assert.ok(topBarFile.includes('battery levels every 30s'));
-    });
-
-    it('F7.12: verifies the native speech bridge is optional in the dictation hook', () => {
-      const dictationHook = fs.readFileSync(
-        path.join(GUI_ROOT, 'src', 'hooks', 'use-speech-dictation.ts'),
-        'utf-8'
-      );
-      assert.ok(dictationHook.includes('transcribeNativeSpeech'));
-      assert.ok(dictationHook.includes('convertBlobToWavBase64'));
     });
   });
 
