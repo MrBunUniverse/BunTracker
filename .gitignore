@@ -12,7 +12,7 @@
 /.vscode/settings.json
 /.vscode/launch.json
 
-# Java, Kotlin, Gradle, and Android local state
+# Java, Kotlin, and Gradle local state
 /.gradle/
 /.kotlin/
 /build/

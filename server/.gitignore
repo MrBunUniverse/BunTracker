@@ -21,6 +21,3 @@ Load AutoBone Recordings
 *.log
 logs/
 
-android/release
-android/debug
-

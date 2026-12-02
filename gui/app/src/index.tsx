@@ -1,5 +1,4 @@
-import '@fontsource/poppins/500.css';
-import '@fontsource/poppins/700.css';
+import './fonts/poppins.css';
 import React from 'react';
 import * as ReactDOMClient from 'react-dom/client';
 import Modal from 'react-modal';

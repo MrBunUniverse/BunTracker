@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the project's checks from any directory and stops at the first failure.
 #   pnpm verify          whitespace, doc links, launcher, GUI, theme tokens, Tauri crate
-#   pnpm verify --full   also protocol rebuild, server tests and jar, Android assets, Tauri app
+#   pnpm verify --full   also protocol rebuild, server tests and jar, Tauri app
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -45,9 +45,6 @@ if $full; then
 
 	step "Tauri app (includes the Vite build)"
 	pnpm build
-
-	step "Android assets"
-	./gradlew :server:android:copyGuiAssets
 fi
 
 step "All checks passed"

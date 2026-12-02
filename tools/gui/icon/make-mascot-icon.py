@@ -10,7 +10,6 @@ Uses only the Python standard library plus Pillow and NumPy.
 
 Run:
   python3 tools/gui/icon/make-mascot-icon.py            # writes tools/gui/icon/icon-1024.png
-  python3 tools/gui/icon/make-mascot-icon.py --android  # also updates Android legacy + Play Store PNGs
 Then:
   cd gui/tauri && ./node_modules/.bin/tauri icon ../../tools/gui/icon/icon-1024.png
 """
@@ -43,14 +42,6 @@ REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, '..', '..', '..'))
 DEFAULT_SOURCE = os.path.join(
     REPO_ROOT, 'mascots', '3-design-history', '11-app-icon', 'icon-b-peek.png'
 )
-
-ANDROID_MIPMAPS = {
-    'mipmap-mdpi': 48,
-    'mipmap-hdpi': 72,
-    'mipmap-xhdpi': 96,
-    'mipmap-xxhdpi': 144,
-    'mipmap-xxxhdpi': 192,
-}
 
 
 def sample_cubic(p0, p1, p2, p3, steps=128):
@@ -261,45 +252,6 @@ def render_macos_icon(tile: Image.Image) -> Image.Image:
     return composite_tile_on_canvas(tile, OUT, TILE_SIZE, tile_mask, shadow=True)
 
 
-def render_android_icons(tile: Image.Image):
-    """Regenerate Android legacy mipmap PNGs (squircle + circle-masked round) and Play Store PNG."""
-    android_main = os.path.join(REPO_ROOT, 'server', 'android', 'src', 'main')
-
-    # Play Store icon: 512x512 opaque RGB full-bleed tile
-    play_path = os.path.join(android_main, 'ic_launcher-playstore.png')
-    tile.resize((512, 512), Image.Resampling.LANCZOS).save(play_path, format='PNG', optimize=True)
-    print('wrote', play_path)
-
-    # Legacy rounded-square & round launcher icons rendered at 1024 then Lanczos-scaled
-    sq_margin = 32
-    sq_size = OUT - 2 * sq_margin
-    sq_poly_hi = continuous_squircle_polygon(
-        sq_margin * SUPERSAMPLE,
-        sq_margin * SUPERSAMPLE,
-        sq_size * SUPERSAMPLE,
-        sq_size * 0.225 * SUPERSAMPLE,
-    )
-    sq_mask = render_polygon_mask(OUT, sq_poly_hi, ss=SUPERSAMPLE)
-    sq_master = composite_tile_on_canvas(tile, OUT, sq_size, sq_mask, shadow=False)
-
-    circ_radius = (OUT - 2 * sq_margin) / 2.0
-    circ_mask = render_circle_mask(OUT, OUT / 2.0, OUT / 2.0, circ_radius, ss=SUPERSAMPLE)
-    circ_master = composite_tile_on_canvas(tile, OUT, sq_size, circ_mask, shadow=False)
-
-    for folder, dim in ANDROID_MIPMAPS.items():
-        res_dir = os.path.join(android_main, 'res', folder)
-        sq_path = os.path.join(res_dir, 'ic_launcher.png')
-        rd_path = os.path.join(res_dir, 'ic_launcher_round.png')
-        sq_master.resize((dim, dim), Image.Resampling.LANCZOS).save(
-            sq_path, format='PNG', optimize=True
-        )
-        circ_master.resize((dim, dim), Image.Resampling.LANCZOS).save(
-            rd_path, format='PNG', optimize=True
-        )
-        print('wrote', sq_path)
-        print('wrote', rd_path)
-
-
 def main():
     parser = argparse.ArgumentParser(
         description='Generate Bun Tracker app icons from mascot concept B.'
@@ -309,11 +261,6 @@ def main():
         default=DEFAULT_SOURCE,
         help='Path to source mascot icon PNG.',
     )
-    parser.add_argument(
-        '--android',
-        action='store_true',
-        help='Also regenerate Android legacy mipmap PNGs and ic_launcher-playstore.png.',
-    )
     args = parser.parse_args()
 
     tile = extract_clean_tile(args.source)
@@ -321,9 +268,6 @@ def main():
     out = os.path.join(SCRIPT_DIR, 'icon-1024.png')
     icon.save(out, format='PNG', optimize=True)
     print('wrote', out)
-
-    if args.android:
-        render_android_icons(tile)
 
 
 if __name__ == '__main__':
