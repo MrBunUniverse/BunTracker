@@ -508,27 +508,26 @@ describe('Tier 1: Feature Coverage (F1 - F8)', () => {
         'utf-8'
       );
       assert.ok(topBarFile.includes('useFakeBpm'));
-      assert.ok(topBarFile.includes("activeMode === 'bpm'"));
+      assert.ok(topBarFile.includes("activeTab === 'bpm'"));
       assert.ok(topBarFile.includes('Simulated heart rate'));
     });
 
-    it('F7.8: verifies Chat-Only Mode suppresses tracker FBT streaming and battery lines in chatbox', () => {
+    it('F7.8: verifies Sticky note only mode uses unified 3-way broadcastMode switch', () => {
       const topBarFile = fs.readFileSync(
         path.join(GUI_ROOT, 'src', 'components', 'broadcast', 'ChatboxDropdown.tsx'),
         'utf-8'
       );
-      assert.ok(topBarFile.includes('setChatboxOnlyMode'));
-      assert.ok(topBarFile.includes('chatboxOnlyMode'));
-      assert.ok(topBarFile.includes('Chat-Only Mode'));
-      assert.ok(topBarFile.includes('FBT Trackers Muted'));
-      assert.ok(topBarFile.includes('Trackers Muted'));
+      assert.ok(topBarFile.includes('broadcastMode'));
+      assert.ok(topBarFile.includes('setBroadcastMode'));
+      assert.ok(topBarFile.includes('BROADCAST_MODE_OPTIONS'));
+      assert.ok(topBarFile.includes('STICKY_ONLY_HINT'));
 
       const opModeFile = fs.readFileSync(
         path.join(GUI_ROOT, 'src', 'hooks', 'operating-mode.ts'),
         'utf-8'
       );
       assert.ok(opModeFile.includes('chatboxOnlyMode: boolean'));
-      assert.ok(opModeFile.includes('setChatboxOnlyMode'));
+      assert.ok(opModeFile.includes('setBroadcastMode'));
       assert.ok(opModeFile.includes('skeletonHeight.chatboxOnly'));
     });
 
@@ -541,7 +540,7 @@ describe('Tier 1: Feature Coverage (F1 - F8)', () => {
       assert.ok(topBarFile.includes('chatbox-hero-bubble'));
       assert.ok(topBarFile.includes('<span>Preview</span>'));
       assert.ok(topBarFile.includes('aria-label="One-off message"'));
-      assert.ok(topBarFile.includes('battery levels every 30s'));
+      assert.ok(topBarFile.includes('ariaLabel="Broadcast mode"'));
     });
   });
 

@@ -1,7 +1,12 @@
 import classNames from 'classnames';
 import { useAtomValue } from 'jotai';
 import { assignedTrackerSetAtom } from '@/store/app-store';
-import { useOperatingMode } from '@/hooks/operating-mode';
+import {
+  BROADCAST_MODE_OPTIONS,
+  STICKY_ONLY_HINT,
+  STICKY_ONLY_TIMEOUT_NOTE,
+  useOperatingMode,
+} from '@/hooks/operating-mode';
 import { useTrackerPresets } from '@/hooks/presets';
 import { useState, useEffect, useRef } from 'react';
 import { SegmentedControl } from '@/components/commons/SegmentedControl';
@@ -51,10 +56,12 @@ export function QuestDiagnosticsCard() {
     setCorrectionStrength,
     setFootPlant,
     setOscRate,
-    setChatboxEnabled,
-    setChatboxOnlyMode,
+    broadcastMode,
+    setBroadcastMode,
     triggerChatboxStatus,
   } = useOperatingMode();
+
+  const isStickyOnly = broadcastMode === 'sticky_only';
 
   const [isEditingElevation, setIsEditingElevation] = useState(false);
   const [elevationInputVal, setElevationInputVal] = useState('');
@@ -197,10 +204,16 @@ export function QuestDiagnosticsCard() {
                 bar === 'desk' && 'hidden sm:inline'
               )}
             >
-              {floorAnchor.floorOffset >= 0 ? '+' : ''}
-              {(floorAnchor.floorOffset * 100).toFixed(0)}cm ·{' '}
-              {floorAnchor.oscRate}
-              Hz
+              {isStickyOnly ? (
+                'Sticky note only'
+              ) : (
+                <>
+                  {floorAnchor.floorOffset >= 0 ? '+' : ''}
+                  {(floorAnchor.floorOffset * 100).toFixed(0)}cm ·{' '}
+                  {floorAnchor.oscRate}
+                  Hz
+                </>
+              )}
             </span>
             <svg
               aria-hidden="true"
@@ -235,127 +248,142 @@ export function QuestDiagnosticsCard() {
         >
           <div className="grid grid-cols-[repeat(auto-fit,minmax(18rem,1fr))] gap-x-10 gap-y-4">
             <SettingGroup title="Tracking">
-              <SettingRow
-                label="Trackers assigned"
-                description={activePreset?.name || 'Custom Setup'}
-              >
-                <span className="tnum text-ui-xs text-background-20">
-                  {activeAssigned} active · {activePreset?.targetCount || 5}{' '}
-                  target
-                </span>
-              </SettingRow>
-
-              <SettingRow
-                label="Floor clip"
-                description={floorAnchor.isAnchored ? 'On' : 'Off'}
-              >
-                <button
-                  type="button"
-                  onClick={toggleFloorAnchor}
-                  aria-pressed={floorAnchor.isAnchored}
-                  className={ghostButton}
-                >
-                  {floorAnchor.isAnchored ? 'Turn off' : 'Turn on'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCalibrate}
-                  disabled={calibrating}
-                  className={solidButton}
-                >
-                  {calibrating ? 'Done' : 'Calibrate'}
-                </button>
-              </SettingRow>
-
-              <SettingRow
-                stacked
-                label="Elevation"
-                value={
-                  isEditingElevation ? (
-                    <span className="flex items-center gap-1">
-                      <input
-                        ref={elevationInputRef}
-                        type="text"
-                        value={elevationInputVal}
-                        onChange={(e) => setElevationInputVal(e.target.value)}
-                        onBlur={handleCommitElevation}
-                        onKeyDown={handleElevationKeyDown}
-                        className="w-14 rounded-[6px] border border-accent-background-20 bg-background-10/[0.08] px-1.5 py-0.5 text-center text-ui-xs tnum text-background-10 outline-none"
-                        placeholder="0"
-                        aria-label="Custom Elevation in centimeters"
-                      />
-                      <span className="text-background-30">cm</span>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleStartEditElevation}
-                      className="cursor-text rounded-[6px] px-1.5 py-0.5 tnum text-background-10 transition-colors hover:bg-background-10/[0.08]"
-                      title="Click to type custom elevation in cm"
-                    >
-                      {floorAnchor.floorOffset >= 0 ? '+' : ''}
-                      {(floorAnchor.floorOffset * 100).toFixed(0)} cm
-                    </button>
-                  )
-                }
-              >
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => adjustFloorHeight(-1)}
-                    className={stepButton}
-                    title="Lower elevation by 1cm"
-                    aria-label="Lower elevation by 1cm"
-                  >
-                    −
-                  </button>
-                  <Slider
-                    min={-150}
-                    max={200}
-                    value={Math.round(floorAnchor.floorOffset * 100)}
-                    onChange={(v) => setFloorHeight(v / 100)}
-                    label="Floor Elevation Offset"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => adjustFloorHeight(1)}
-                    className={stepButton}
-                    title="Raise elevation by 1cm"
-                    aria-label="Raise elevation by 1cm"
-                  >
-                    +
-                  </button>
-                  {Math.round(floorAnchor.floorOffset * 100) !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setFloorHeight(0)}
-                      className={ghostButton}
-                      title="Snap floor back to exact 0cm"
-                    >
-                      Reset
-                    </button>
-                  )}
+              {isStickyOnly ? (
+                <div className="flex flex-col gap-1.5 py-2 text-ui-2xs text-background-30">
+                  <p>{STICKY_ONLY_HINT}</p>
+                  <p>{STICKY_ONLY_TIMEOUT_NOTE}</p>
                 </div>
-              </SettingRow>
+              ) : (
+                <>
+                  <SettingRow
+                    label="Trackers assigned"
+                    description={activePreset?.name || 'Custom Setup'}
+                  >
+                    <span className="tnum text-ui-xs text-background-20">
+                      {activeAssigned} active · {activePreset?.targetCount || 5}{' '}
+                      target
+                    </span>
+                  </SettingRow>
 
-              <SettingRow label="OSC target rate">
-                <SegmentedControl
-                  ariaLabel="OSC output rate"
-                  value={String(floorAnchor.oscRate)}
-                  onChange={(v) =>
-                    setOscRate(Number(v) as (typeof rates)[number])
-                  }
-                  options={rates.map((r) => ({
-                    value: String(r),
-                    label: `${r}Hz`,
-                  }))}
-                />
-              </SettingRow>
+                  <SettingRow
+                    label="Floor clip"
+                    description={floorAnchor.isAnchored ? 'On' : 'Off'}
+                  >
+                    <button
+                      type="button"
+                      onClick={toggleFloorAnchor}
+                      aria-pressed={floorAnchor.isAnchored}
+                      className={ghostButton}
+                    >
+                      {floorAnchor.isAnchored ? 'Turn off' : 'Turn on'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCalibrate}
+                      disabled={calibrating}
+                      className={solidButton}
+                    >
+                      {calibrating ? 'Done' : 'Calibrate'}
+                    </button>
+                  </SettingRow>
+
+                  <SettingRow
+                    stacked
+                    label="Elevation"
+                    value={
+                      isEditingElevation ? (
+                        <span className="flex items-center gap-1">
+                          <input
+                            ref={elevationInputRef}
+                            type="text"
+                            value={elevationInputVal}
+                            onChange={(e) =>
+                              setElevationInputVal(e.target.value)
+                            }
+                            onBlur={handleCommitElevation}
+                            onKeyDown={handleElevationKeyDown}
+                            className="w-14 rounded-[6px] border border-accent-background-20 bg-background-10/[0.08] px-1.5 py-0.5 text-center text-ui-xs tnum text-background-10 outline-none"
+                            placeholder="0"
+                            aria-label="Custom Elevation in centimeters"
+                          />
+                          <span className="text-background-30">cm</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleStartEditElevation}
+                          className="cursor-text rounded-[6px] px-1.5 py-0.5 tnum text-background-10 transition-colors hover:bg-background-10/[0.08]"
+                          title="Click to type custom elevation in cm"
+                        >
+                          {floorAnchor.floorOffset >= 0 ? '+' : ''}
+                          {(floorAnchor.floorOffset * 100).toFixed(0)} cm
+                        </button>
+                      )
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => adjustFloorHeight(-1)}
+                        className={stepButton}
+                        title="Lower elevation by 1cm"
+                        aria-label="Lower elevation by 1cm"
+                      >
+                        −
+                      </button>
+                      <Slider
+                        min={-150}
+                        max={200}
+                        value={Math.round(floorAnchor.floorOffset * 100)}
+                        onChange={(v) => setFloorHeight(v / 100)}
+                        label="Floor Elevation Offset"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => adjustFloorHeight(1)}
+                        className={stepButton}
+                        title="Raise elevation by 1cm"
+                        aria-label="Raise elevation by 1cm"
+                      >
+                        +
+                      </button>
+                      {Math.round(floorAnchor.floorOffset * 100) !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFloorHeight(0)}
+                          className={ghostButton}
+                          title="Snap floor back to exact 0cm"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </SettingRow>
+
+                  <SettingRow label="OSC target rate">
+                    <SegmentedControl
+                      ariaLabel="OSC output rate"
+                      value={String(floorAnchor.oscRate)}
+                      onChange={(v) =>
+                        setOscRate(Number(v) as (typeof rates)[number])
+                      }
+                      options={rates.map((r) => ({
+                        value: String(r),
+                        label: `${r}Hz`,
+                      }))}
+                    />
+                  </SettingRow>
+                </>
+              )}
             </SettingGroup>
 
             <SettingGroup
               title="Advanced"
-              hint={`${Math.round(floorAnchor.correctionStrength * 100)}% correction · foot plant ${floorAnchor.footPlant ? 'on' : 'off'}`}
+              hint={
+                isStickyOnly
+                  ? 'Sticky note only · trackers muted'
+                  : `${Math.round(floorAnchor.correctionStrength * 100)}% correction · foot plant ${floorAnchor.footPlant ? 'on' : 'off'}`
+              }
             >
               <div className="pb-2.5 pt-1">
                 <SegmentedControl
@@ -371,67 +399,74 @@ export function QuestDiagnosticsCard() {
               </div>
 
               {advancedTab === 'motion' ? (
-                <>
-                  <SettingRow
-                    stacked
-                    label="Correction strength"
-                    value={`${Math.round(floorAnchor.correctionStrength * 100)}%`}
-                  >
-                    <Slider
-                      min={0}
-                      max={100}
-                      value={Math.round(floorAnchor.correctionStrength * 100)}
-                      onChange={(v) => setCorrectionStrength(v / 100)}
-                      label="Correction Strength"
-                    />
-                  </SettingRow>
-                  <SettingRow
-                    label="Foot plant lock"
-                    description="Keeps planted feet from sliding"
-                  >
-                    <Toggle
-                      checked={floorAnchor.footPlant}
-                      onChange={setFootPlant}
-                      label="Toggle Foot Plant Lock"
-                    />
-                  </SettingRow>
-                </>
+                isStickyOnly ? (
+                  <p className="py-2 text-ui-2xs text-background-30">
+                    Motion correction and foot plant are inactive in Sticky note
+                    only mode.
+                  </p>
+                ) : (
+                  <>
+                    <SettingRow
+                      stacked
+                      label="Correction strength"
+                      value={`${Math.round(floorAnchor.correctionStrength * 100)}%`}
+                    >
+                      <Slider
+                        min={0}
+                        max={100}
+                        value={Math.round(floorAnchor.correctionStrength * 100)}
+                        onChange={(v) => setCorrectionStrength(v / 100)}
+                        label="Correction Strength"
+                      />
+                    </SettingRow>
+                    <SettingRow
+                      label="Foot plant lock"
+                      description="Keeps planted feet from sliding"
+                    >
+                      <Toggle
+                        checked={floorAnchor.footPlant}
+                        onChange={setFootPlant}
+                        label="Toggle Foot Plant Lock"
+                      />
+                    </SettingRow>
+                  </>
+                )
               ) : (
                 <>
                   <SettingRow
-                    label="Battery status in chatbox"
-                    description="Share tracker battery levels in VRChat"
-                  >
-                    <button
-                      type="button"
-                      onClick={handleSendChatbox}
-                      className={chatboxSent ? sentButton : ghostButton}
-                      title="Broadcast current tracker battery levels into VRChat chatbox now"
-                    >
-                      {chatboxSent ? '✓ Sent' : 'Send now'}
-                    </button>
-                    <Toggle
-                      checked={floorAnchor.chatboxEnabled}
-                      onChange={setChatboxEnabled}
-                      label="Toggle VRChat Chatbox Battery HUD"
-                      title="Toggle automatic periodic chatbox battery updates"
-                    />
-                  </SettingRow>
-                  <SettingRow
-                    label="Chat-only mode"
+                    stacked
+                    label="Broadcast mode"
                     description={
-                      floorAnchor.chatboxOnlyMode
-                        ? 'Tracker OSC muted; chat bubble stays active'
-                        : 'Mutes tracker OSC; chat bubble stays active'
+                      isStickyOnly
+                        ? STICKY_ONLY_HINT
+                        : broadcastMode === 'full_body_sticky'
+                          ? 'Trackers and chatbox sent to VRChat'
+                          : 'Trackers sent to VRChat; chatbox off'
                     }
                   >
-                    <Toggle
-                      checked={floorAnchor.chatboxOnlyMode}
-                      onChange={setChatboxOnlyMode}
-                      label="Toggle Chat-Only Mode"
-                      title="Toggle Chat-Only Mode (Mutes tracker OSC, keeps chatbox active)"
+                    <SegmentedControl
+                      ariaLabel="Broadcast mode"
+                      className="w-full [&>button]:flex-auto [&>button]:whitespace-nowrap"
+                      value={broadcastMode}
+                      onChange={setBroadcastMode}
+                      options={[...BROADCAST_MODE_OPTIONS]}
                     />
                   </SettingRow>
+                  {broadcastMode === 'full_body_sticky' && (
+                    <SettingRow
+                      label="Battery status in chatbox"
+                      description="Share tracker battery levels in VRChat"
+                    >
+                      <button
+                        type="button"
+                        onClick={handleSendChatbox}
+                        className={chatboxSent ? sentButton : ghostButton}
+                        title="Broadcast current tracker battery levels into VRChat chatbox now"
+                      >
+                        {chatboxSent ? '✓ Sent' : 'Send now'}
+                      </button>
+                    </SettingRow>
+                  )}
                 </>
               )}
             </SettingGroup>

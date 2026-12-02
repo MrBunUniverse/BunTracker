@@ -25,7 +25,12 @@ import { isEqual } from '@react-hookz/deep-equal';
 import { flatTrackersAtom } from '@/store/app-store';
 import { demoModeAtom, DEMO_TRACKERS_SET } from '@/store/demo-trackers';
 import { useElectron } from '@/hooks/electron';
-import { useOperatingMode } from '@/hooks/operating-mode';
+import {
+  BROADCAST_MODE_OPTIONS,
+  STICKY_ONLY_HINT,
+  STICKY_ONLY_TIMEOUT_NOTE,
+  useOperatingMode,
+} from '@/hooks/operating-mode';
 import { StatusBarTile } from '@/components/shell/StatusBarTile';
 import { useTopBarPopover } from '@/hooks/top-bar-popover';
 import {
@@ -227,9 +232,9 @@ function getShortTrackerName(
   return clean || 'Trk';
 }
 
-type BroadcastMode = 'pinned' | 'music' | 'bpm';
+type ChatboxTab = 'pinned' | 'music' | 'bpm';
 
-const broadcastModes: BroadcastMode[] = ['pinned', 'music', 'bpm'];
+const chatboxTabs: ChatboxTab[] = ['pinned', 'music', 'bpm'];
 const CHATBOX_PANEL_EXIT_MS = 240;
 
 // Per-tracker battery lines for the chatbox. Selected with deep equality, so the panel does not
@@ -290,7 +295,7 @@ export function ChatboxDropdown({
   const [isPanelMounted, setIsPanelMounted] = useState(false);
   const panelExitTimerRef = useRef<number | null>(null);
   const [view, setView] = useState<'main' | 'settings'>('main');
-  const [activeMode, setActiveMode] = useState<BroadcastMode>('pinned');
+  const [activeTab, setActiveTab] = useState<ChatboxTab>('pinned');
   const [message, setMessage] = useState('');
   const [musicStyle, setMusicStyle] = useMusicStyle();
   const [heartStyle, setHeartStyle] = useHeartStyle();
@@ -353,13 +358,16 @@ export function ChatboxDropdown({
 
   const {
     floorAnchor,
-    setChatboxEnabled,
-    setChatboxOnlyMode,
+    broadcastMode,
+    setBroadcastMode,
     setChatboxCustomPinnedEnabled,
     setChatboxCustomPinnedText,
     setChatboxAppleMusicEnabled,
     sendChatboxCustomMessage,
   } = useOperatingMode();
+
+  const isChatboxActive = broadcastMode !== 'full_body';
+  const isStickyOnly = broadcastMode === 'sticky_only';
 
   const isDemoMode = useAtomValue(demoModeAtom);
   // Re-renders only when a tracker connects, disconnects or its battery changes.
@@ -425,11 +433,12 @@ export function ChatboxDropdown({
   // Combined chatbox broadcast message generator
   const getCombinedBroadcastMessage = useCallback(
     (forceIncludeBattery = false) => {
+      if (!isChatboxActive) return '';
       const stickyEnabled = floorAnchor.chatboxCustomPinnedEnabled;
       const musicEnabled = floorAnchor.chatboxAppleMusicEnabled;
       const batteryEnabled =
-        !floorAnchor.chatboxOnlyMode &&
-        (floorAnchor.chatboxEnabled || forceIncludeBattery);
+        !isStickyOnly &&
+        (broadcastMode === 'full_body_sticky' || forceIncludeBattery);
 
       const stickyText = floorAnchor.chatboxCustomPinnedText?.trim();
       const musicText =
@@ -442,7 +451,7 @@ export function ChatboxDropdown({
             })
           : '';
       const bpmText =
-        fakeBpm.enabled && fakeBpm.formattedBpmText
+        !isStickyOnly && fakeBpm.enabled && fakeBpm.formattedBpmText
           ? HEART_STYLES[heartStyle].format(fakeBpm.currentBpm)
           : '';
 
@@ -474,10 +483,11 @@ export function ChatboxDropdown({
       return result;
     },
     [
+      isChatboxActive,
+      isStickyOnly,
+      broadcastMode,
       floorAnchor.chatboxCustomPinnedEnabled,
       floorAnchor.chatboxAppleMusicEnabled,
-      floorAnchor.chatboxEnabled,
-      floorAnchor.chatboxOnlyMode,
       floorAnchor.chatboxCustomPinnedText,
       appleMusicInfo.playing,
       appleMusicInfo.formatted,
@@ -499,10 +509,11 @@ export function ChatboxDropdown({
   broadcastMsgGetterRef.current = getCombinedBroadcastMessage;
 
   const isBroadcastingActive =
-    floorAnchor.chatboxCustomPinnedEnabled ||
-    floorAnchor.chatboxAppleMusicEnabled ||
-    (!floorAnchor.chatboxOnlyMode && floorAnchor.chatboxEnabled) ||
-    fakeBpm.enabled;
+    isChatboxActive &&
+    (floorAnchor.chatboxCustomPinnedEnabled ||
+      floorAnchor.chatboxAppleMusicEnabled ||
+      broadcastMode === 'full_body_sticky' ||
+      (!isStickyOnly && fakeBpm.enabled));
 
   const openPanel = useCallback(() => {
     if (panelExitTimerRef.current !== null) {
@@ -614,7 +625,7 @@ export function ChatboxDropdown({
 
   const handleSendMessage = (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (!message.trim()) return;
+    if (!isChatboxActive || !message.trim()) return;
 
     sendChatboxCustomMessage(message.trim());
     setMessage('');
@@ -624,17 +635,18 @@ export function ChatboxDropdown({
     }, 1800);
   };
 
-  const modeLabels: Record<BroadcastMode, string> = {
+  const tabLabels: Record<ChatboxTab, string> = {
     pinned: 'Sticky',
     music: 'Music',
     bpm: 'BPM',
   };
-  const modeIsLive = (mode: BroadcastMode) =>
-    mode === 'pinned'
+  const tabIsLive = (tab: ChatboxTab) =>
+    isChatboxActive &&
+    (tab === 'pinned'
       ? floorAnchor.chatboxCustomPinnedEnabled
-      : mode === 'music'
+      : tab === 'music'
         ? floorAnchor.chatboxAppleMusicEnabled
-        : fakeBpm.enabled;
+        : !isStickyOnly && fakeBpm.enabled);
 
   return (
     <div
@@ -670,12 +682,12 @@ export function ChatboxDropdown({
             ? ''
             : isOpen
               ? 'bg-accent-background-20/[0.12] text-accent-background-10'
-              : floorAnchor.chatboxEnabled
+              : isChatboxActive
                 ? 'text-accent-background-10 hover:bg-background-10/[0.06]'
                 : 'text-background-20 hover:bg-background-10/[0.06] hover:text-background-10',
           isTop &&
             !isOpen &&
-            !floorAnchor.chatboxEnabled &&
+            !isChatboxActive &&
             !bar &&
             'bg-background-10/[0.03]'
         )}
@@ -695,13 +707,7 @@ export function ChatboxDropdown({
               </svg>
             }
             label="Broadcast"
-            tone={
-              floorAnchor.chatboxOnlyMode
-                ? 'warn'
-                : isBroadcastingActive
-                  ? 'ok'
-                  : 'idle'
-            }
+            tone={isStickyOnly ? 'warn' : isBroadcastingActive ? 'ok' : 'idle'}
           />
         ) : (
           <>
@@ -725,8 +731,8 @@ export function ChatboxDropdown({
               <span className="truncate">Broadcast</span>
             )}
 
-            {/* Live broadcasting / chat-only indicator (always has a text name). */}
-            {floorAnchor.chatboxOnlyMode ? (
+            {/* Live broadcasting / sticky-only indicator (always has a text name). */}
+            {isStickyOnly ? (
               <span
                 className={classNames(
                   'shrink-0 rounded-full border border-accent-background-20/40 bg-accent-background-20/[0.12] px-1.5 py-0.5 text-ui-2xs font-semibold leading-none text-accent-background-10',
@@ -736,19 +742,16 @@ export function ChatboxDropdown({
                       ? ''
                       : 'ml-auto'
                 )}
-                title="Chat-Only Mode Active (FBT Trackers Muted)"
+                title={`Sticky note only — ${STICKY_ONLY_HINT}`}
               >
                 {collapsed && !isTop ? (
-                  <span className="sr-only">Chat only</span>
+                  <span className="sr-only">Sticky note only</span>
                 ) : (
-                  'Only'
+                  'Sticky only'
                 )}
                 {collapsed && !isTop && <span aria-hidden="true">•</span>}
               </span>
-            ) : floorAnchor.chatboxEnabled ||
-              floorAnchor.chatboxCustomPinnedEnabled ||
-              floorAnchor.chatboxAppleMusicEnabled ||
-              fakeBpm.enabled ? (
+            ) : isBroadcastingActive ? (
               <span
                 className={classNames(
                   'h-2 w-2 rounded-full bg-status-success',
@@ -792,18 +795,18 @@ export function ChatboxDropdown({
                   </span>
                   <StatusDot
                     tone={
-                      floorAnchor.chatboxOnlyMode
+                      isStickyOnly
                         ? 'warn'
                         : isBroadcastingActive
                           ? 'ok'
                           : 'idle'
                     }
                     label={
-                      floorAnchor.chatboxOnlyMode
-                        ? 'Chat only'
+                      isStickyOnly
+                        ? 'Sticky note only'
                         : isBroadcastingActive
                           ? 'Live'
-                          : 'Standby'
+                          : 'Full body'
                     }
                     className="text-ui-2xs text-background-30"
                   />
@@ -817,42 +820,56 @@ export function ChatboxDropdown({
               </div>
 
               <div className="chatbox-body flex min-h-0 flex-1 flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <SegmentedControl
+                    ariaLabel="Broadcast mode"
+                    className="w-full [&>button]:flex-auto [&>button]:whitespace-nowrap"
+                    value={broadcastMode}
+                    onChange={setBroadcastMode}
+                    options={[...BROADCAST_MODE_OPTIONS]}
+                  />
+                  {isStickyOnly && (
+                    <p className="text-ui-2xs text-background-30">
+                      {STICKY_ONLY_HINT} {STICKY_ONLY_TIMEOUT_NOTE}
+                    </p>
+                  )}
+                </div>
+
                 {/* What VRChat will show right now */}
                 <div className="chatbox-hero-bubble flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-ui-2xs text-background-30">
                     <span>Preview</span>
                     <span className="tnum">
-                      {
-                        (
-                          getCombinedBroadcastMessage(
-                            floorAnchor.chatboxEnabled
-                          ) || ''
-                        ).length
-                      }
-                      /144
+                      {(getCombinedBroadcastMessage() || '').length}/144
                     </span>
                   </div>
                   <div className="flex min-h-[40px] items-center whitespace-pre-wrap break-words font-mono text-ui-xs text-background-10">
-                    {getCombinedBroadcastMessage(
-                      floorAnchor.chatboxEnabled
-                    ) || (
+                    {!isChatboxActive ? (
                       <span className="font-sans text-ui-2xs italic text-background-30">
-                        Nothing is being broadcast. Switch on Sticky, Music or
-                        BPM.
+                        Chatbox is off in Full body mode. Switch to Full body +
+                        Sticky note or Sticky note only to broadcast.
                       </span>
+                    ) : (
+                      getCombinedBroadcastMessage() || (
+                        <span className="font-sans text-ui-2xs italic text-background-30">
+                          {isStickyOnly
+                            ? 'Nothing is being broadcast. Switch on Sticky or Music.'
+                            : 'Nothing is being broadcast. Switch on Sticky, Music or BPM.'}
+                        </span>
+                      )
                     )}
                   </div>
                 </div>
 
                 <SegmentedControl
-                  ariaLabel="Broadcast modes"
+                  ariaLabel="Chatbox content"
                   className="w-full [&>button]:flex-1"
-                  value={activeMode}
-                  onChange={setActiveMode}
-                  options={broadcastModes.map((mode) => ({
-                    value: mode,
-                    label: modeLabels[mode],
-                    icon: modeIsLive(mode) ? (
+                  value={activeTab}
+                  onChange={setActiveTab}
+                  options={chatboxTabs.map((tab) => ({
+                    value: tab,
+                    label: tabLabels[tab],
+                    icon: tabIsLive(tab) ? (
                       <span
                         aria-hidden="true"
                         className="h-1.5 w-1.5 rounded-full bg-accent-background-10"
@@ -861,8 +878,8 @@ export function ChatboxDropdown({
                   }))}
                 />
 
-                {/* Active mode: only the controls used while playing */}
-                {activeMode === 'pinned' && (
+                {/* Active tab: only the controls used while playing */}
+                {activeTab === 'pinned' && (
                   <div className="flex flex-col gap-2">
                     <SettingGroup title="Sticky status">
                       <SettingRow
@@ -890,7 +907,7 @@ export function ChatboxDropdown({
                   </div>
                 )}
 
-                {activeMode === 'music' && (
+                {activeTab === 'music' && (
                   <div className="flex flex-col gap-2">
                     <SettingGroup title="Apple Music">
                       <SettingRow
@@ -933,104 +950,117 @@ export function ChatboxDropdown({
                   </div>
                 )}
 
-                {activeMode === 'bpm' && (
+                {activeTab === 'bpm' && (
                   <div className="flex flex-col gap-3">
-                    <SettingGroup title="Simulated heart rate">
-                      <SettingRow
-                        label="Show heart rate"
-                        description="Follows how you move, sit, stand and lie down in game"
-                      >
-                        <Toggle
-                          checked={fakeBpm.enabled}
-                          onChange={fakeBpm.setEnabled}
-                          label="Simulated heart rate"
-                        />
-                      </SettingRow>
-                      <SettingRow label="Heart style">
-                        <select
-                          value={heartStyle}
-                          onChange={(e) =>
-                            setHeartStyle(e.target.value as typeof heartStyle)
-                          }
-                          aria-label="Heart style"
-                          className={selectClass}
-                        >
-                          {Object.entries(HEART_STYLES).map(([key, st]) => (
-                            <option key={key} value={key}>
-                              {st.label}
-                            </option>
-                          ))}
-                        </select>
-                      </SettingRow>
-                    </SettingGroup>
+                    {isStickyOnly ? (
+                      <SettingGroup title="Simulated heart rate">
+                        <p className="py-2 text-ui-2xs text-background-30">
+                          Simulated heart rate uses tracker motion and is
+                          inactive in Sticky note only mode.
+                        </p>
+                      </SettingGroup>
+                    ) : (
+                      <>
+                        <SettingGroup title="Simulated heart rate">
+                          <SettingRow
+                            label="Show heart rate"
+                            description="Follows how you move, sit, stand and lie down in game"
+                          >
+                            <Toggle
+                              checked={fakeBpm.enabled}
+                              onChange={fakeBpm.setEnabled}
+                              label="Simulated heart rate"
+                            />
+                          </SettingRow>
+                          <SettingRow label="Heart style">
+                            <select
+                              value={heartStyle}
+                              onChange={(e) =>
+                                setHeartStyle(
+                                  e.target.value as typeof heartStyle
+                                )
+                              }
+                              aria-label="Heart style"
+                              className={selectClass}
+                            >
+                              {Object.entries(HEART_STYLES).map(([key, st]) => (
+                                <option key={key} value={key}>
+                                  {st.label}
+                                </option>
+                              ))}
+                            </select>
+                          </SettingRow>
+                        </SettingGroup>
 
-                    <HeartReadout
-                      bpm={
-                        fakeBpm.enabled && fakeBpm.available
-                          ? fakeBpm.currentBpm
-                          : null
-                      }
-                      zone={fakeBpm.zone}
-                      label={
-                        !fakeBpm.enabled
-                          ? 'Off'
-                          : fakeBpm.available
-                            ? fakeBpm.activityLabel
-                            : 'Waiting for trackers'
-                      }
-                      history={fakeBpm.history}
-                    />
+                        <HeartReadout
+                          bpm={
+                            fakeBpm.enabled && fakeBpm.available
+                              ? fakeBpm.currentBpm
+                              : null
+                          }
+                          zone={fakeBpm.zone}
+                          label={
+                            !fakeBpm.enabled
+                              ? 'Off'
+                              : fakeBpm.available
+                                ? fakeBpm.activityLabel
+                                : 'Waiting for trackers'
+                          }
+                          history={fakeBpm.history}
+                        />
 
-                    <SettingGroup title="Your heart">
-                      <SettingRow
-                        label="Resting heart rate"
-                        description="Your BPM when relaxed and seated"
-                      >
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={40}
-                          max={100}
-                          aria-label="Resting heart rate"
-                          value={fakeBpm.profile.restingBpm}
-                          onChange={(e) =>
-                            Number.isFinite(e.target.valueAsNumber) &&
-                            fakeBpm.setProfile({
-                              ...fakeBpm.profile,
-                              restingBpm: e.target.valueAsNumber,
-                            })
-                          }
-                          className={classNames(
-                            textInput,
-                            'tnum w-16 text-right'
-                          )}
-                        />
-                      </SettingRow>
-                      <SettingRow
-                        label="Age"
-                        description="Sets how high it can go"
-                      >
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={10}
-                          max={90}
-                          aria-label="Age"
-                          value={fakeBpm.profile.age}
-                          onChange={(e) =>
-                            Number.isFinite(e.target.valueAsNumber) &&
-                            fakeBpm.setProfile({
-                              ...fakeBpm.profile,
-                              age: e.target.valueAsNumber,
-                            })
-                          }
-                          className={classNames(
-                            textInput,
-                            'tnum w-16 text-right'
-                          )}
-                        />
-                      </SettingRow>
-                    </SettingGroup>
+                        <SettingGroup title="Your heart">
+                          <SettingRow
+                            label="Resting heart rate"
+                            description="Your BPM when relaxed and seated"
+                          >
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={40}
+                              max={100}
+                              aria-label="Resting heart rate"
+                              value={fakeBpm.profile.restingBpm}
+                              onChange={(e) =>
+                                Number.isFinite(e.target.valueAsNumber) &&
+                                fakeBpm.setProfile({
+                                  ...fakeBpm.profile,
+                                  restingBpm: e.target.valueAsNumber,
+                                })
+                              }
+                              className={classNames(
+                                textInput,
+                                'tnum w-16 text-right'
+                              )}
+                            />
+                          </SettingRow>
+                          <SettingRow
+                            label="Age"
+                            description="Sets how high it can go"
+                          >
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={10}
+                              max={90}
+                              aria-label="Age"
+                              value={fakeBpm.profile.age}
+                              onChange={(e) =>
+                                Number.isFinite(e.target.valueAsNumber) &&
+                                fakeBpm.setProfile({
+                                  ...fakeBpm.profile,
+                                  age: e.target.valueAsNumber,
+                                })
+                              }
+                              className={classNames(
+                                textInput,
+                                'tnum w-16 text-right'
+                              )}
+                            />
+                          </SettingRow>
+                        </SettingGroup>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1046,13 +1076,21 @@ export function ChatboxDropdown({
                   type="text"
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Send a message in VRChat..."
+                  disabled={!isChatboxActive}
+                  placeholder={
+                    isChatboxActive
+                      ? 'Send a message in VRChat...'
+                      : 'Switch from Full body to send chatbox messages'
+                  }
                   maxLength={140}
-                  className={classNames(textInput, 'flex-grow')}
+                  className={classNames(
+                    textInput,
+                    'flex-grow disabled:cursor-not-allowed disabled:opacity-50'
+                  )}
                 />
                 <button
                   type="submit"
-                  disabled={!message.trim()}
+                  disabled={!isChatboxActive || !message.trim()}
                   className={classNames(
                     primaryButton,
                     'shrink-0 disabled:cursor-not-allowed disabled:bg-background-10/[0.1] disabled:text-background-10/40',
@@ -1088,29 +1126,6 @@ export function ChatboxDropdown({
               </div>
 
               <div className="chatbox-body flex min-h-0 flex-1 flex-col gap-5">
-                <SettingGroup title="Chatbox">
-                  <SettingRow
-                    label="Battery in chatbox"
-                    description="Share tracker battery levels every 30s"
-                  >
-                    <Toggle
-                      checked={floorAnchor.chatboxEnabled}
-                      onChange={setChatboxEnabled}
-                      label="Battery in chatbox"
-                    />
-                  </SettingRow>
-                  <SettingRow
-                    label="Chat-only mode"
-                    description="Mute tracker OSC; the chat bubble stays on"
-                  >
-                    <Toggle
-                      checked={floorAnchor.chatboxOnlyMode}
-                      onChange={setChatboxOnlyMode}
-                      label="Chat-only mode"
-                    />
-                  </SettingRow>
-                </SettingGroup>
-
                 <SettingGroup title="Connection">
                   <SettingRow
                     label="Headset address"
@@ -1147,9 +1162,9 @@ export function ChatboxDropdown({
                   </SettingRow>
                   <SettingRow label="Trackers">
                     <span className="tnum text-ui-xs text-background-20">
-                      {connectedCount} connected
-                      {avgBattery != null && ` · ${avgBattery}% avg battery`}
-                      {isDemoMode && ' · demo'}
+                      {isStickyOnly
+                        ? 'Muted in Sticky note only'
+                        : `${connectedCount} connected${avgBattery != null ? ` · ${avgBattery}% avg battery` : ''}${isDemoMode ? ' · demo' : ''}`}
                     </span>
                   </SettingRow>
                 </SettingGroup>

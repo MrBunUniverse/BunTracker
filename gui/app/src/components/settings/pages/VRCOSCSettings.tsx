@@ -21,7 +21,12 @@ import {
 } from '@/components/settings/SettingsPageLayout';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { boolean, object } from 'yup';
-import { useOperatingMode } from '@/hooks/operating-mode';
+import {
+  BROADCAST_MODE_OPTIONS,
+  STICKY_ONLY_HINT,
+  useOperatingMode,
+} from '@/hooks/operating-mode';
+import { SegmentedControl } from '@/components/commons/SegmentedControl';
 import { useElectron } from '@/hooks/electron';
 import classNames from 'classnames';
 import {
@@ -71,9 +76,9 @@ export function VRCOSCSettings() {
   const { sendRPCPacket, useRPCPacket } = useWebsocketAPI();
   const { oscValidator } = useOscSettingsValidator();
   const {
-    floorAnchor,
     isQuestStandalone,
-    setChatboxEnabled,
+    broadcastMode,
+    setBroadcastMode,
     triggerChatboxStatus,
   } = useOperatingMode();
   const electron = useElectron();
@@ -361,50 +366,43 @@ export function VRCOSCSettings() {
                 standalone Quest.
               </Typography>
             </div>
-            <div className="p-4 rounded-[12px] bg-background-10/[0.04] border border-background-10/[0.08] flex items-center justify-between">
-              <div className="flex flex-col">
-                <span className="text-ui-xs font-semibold text-background-10">
-                  Automatic Periodic Broadcast
-                </span>
-                <span className="text-ui-2xs text-background-30 mt-0.5">
-                  Sends updated battery percentages every 30 seconds into VRChat
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleSendChatbox}
-                  className={classNames(
-                    'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer',
-                    chatboxSent
-                      ? 'bg-status-success/20 text-status-success border border-status-success/30 font-semibold'
-                      : 'bg-background-10/[0.08] hover:bg-black/[0.08] text-background-10 border border-background-10/[0.1]'
-                  )}
-                  title="Test broadcast to VRChat chatbox now"
-                >
-                  {chatboxSent ? '✓ Broadcasted' : 'Test Broadcast'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChatboxEnabled(!floorAnchor.chatboxEnabled)}
-                  className={classNames(
-                    'w-[42px] h-[24px] shrink-0 rounded-full p-[2px] transition-colors duration-200 relative flex items-center border border-background-10/[0.1] active:scale-[0.98]',
-                    floorAnchor.chatboxEnabled
-                      ? 'bg-status-success'
-                      : 'bg-background-10/10'
-                  )}
-                  title="Toggle chatbox battery status"
-                >
-                  <div
+            <div className="p-4 rounded-[12px] bg-background-10/[0.04] border border-background-10/[0.08] flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col">
+                  <span className="text-ui-xs font-semibold text-background-10">
+                    Broadcast mode
+                  </span>
+                  <span className="text-ui-2xs text-background-30 mt-0.5">
+                    {broadcastMode === 'sticky_only'
+                      ? STICKY_ONLY_HINT
+                      : broadcastMode === 'full_body_sticky'
+                        ? 'Sends trackers and chatbox updates into VRChat'
+                        : 'Sends trackers only; chatbox is off'}
+                  </span>
+                </div>
+                {broadcastMode === 'full_body_sticky' && (
+                  <button
+                    type="button"
+                    onClick={handleSendChatbox}
                     className={classNames(
-                      'w-[20px] h-[20px] rounded-full bg-white shadow-xs transition-transform duration-150',
-                      floorAnchor.chatboxEnabled
-                        ? 'translate-x-[18px]'
-                        : 'translate-x-0'
+                      'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer',
+                      chatboxSent
+                        ? 'bg-status-success/20 text-status-success border border-status-success/30 font-semibold'
+                        : 'bg-background-10/[0.08] hover:bg-black/[0.08] text-background-10 border border-background-10/[0.1]'
                     )}
-                  />
-                </button>
+                    title="Test broadcast to VRChat chatbox now"
+                  >
+                    {chatboxSent ? '✓ Broadcasted' : 'Test Broadcast'}
+                  </button>
+                )}
               </div>
+              <SegmentedControl
+                ariaLabel="Broadcast mode"
+                className="w-full [&>button]:flex-auto [&>button]:whitespace-nowrap"
+                value={broadcastMode}
+                onChange={setBroadcastMode}
+                options={[...BROADCAST_MODE_OPTIONS]}
+              />
             </div>
           </>
         </SettingsPagePaneLayout>

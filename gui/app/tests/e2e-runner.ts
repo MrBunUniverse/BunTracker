@@ -40,6 +40,7 @@ const testFiles = [
   path.join(__dirname, 'wheel-zoom.test.ts'),
   path.join(__dirname, 'table-columns.test.ts'),
   path.join(__dirname, 'pending-settings-edits.test.ts'),
+  path.join(__dirname, 'broadcast-mode.test.ts'),
 ];
 
 console.log('='.repeat(70));

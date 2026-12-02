@@ -5,6 +5,20 @@ import { Builder } from 'flatbuffers';
 import { useWebsocketAPI } from './websocket-api';
 import { bonesAtom, bonesFeedCountAtom } from '@/store/app-store';
 import {
+  BroadcastMode,
+  broadcastModeFromFlags,
+  broadcastModeToFlags,
+} from '@/utils/broadcast-mode';
+
+export type { BroadcastMode } from '@/utils/broadcast-mode';
+export {
+  BROADCAST_MODE_OPTIONS,
+  STICKY_ONLY_HINT,
+  STICKY_ONLY_TIMEOUT_NOTE,
+  broadcastModeFromFlags,
+  broadcastModeToFlags,
+} from '@/utils/broadcast-mode';
+import {
   RpcMessage,
   LegTweaksSettingsT,
   ChangeSettingsRequestT,
@@ -422,6 +436,21 @@ export function useOperatingMode() {
     setState((prev) => ({ ...prev, ...profileSettings }));
   };
 
+  const broadcastMode = useMemo(
+    () =>
+      broadcastModeFromFlags({
+        chatboxEnabled: state.chatboxEnabled,
+        chatboxOnlyMode: state.chatboxOnlyMode,
+      }),
+    [state.chatboxEnabled, state.chatboxOnlyMode]
+  );
+
+  const setBroadcastMode = (nextMode: BroadcastMode) => {
+    const flags = broadcastModeToFlags(nextMode);
+    setState((prev) => ({ ...prev, ...flags }));
+    syncToServer(flags);
+  };
+
   const setChatboxEnabled = (val: boolean) => {
     setState((prev) => ({ ...prev, chatboxEnabled: val }));
     syncToServer({ chatboxEnabled: val });
@@ -463,6 +492,8 @@ export function useOperatingMode() {
     setSkatingCorrectionStrength,
     setHmdVerticalOffset,
     setOscRate,
+    broadcastMode,
+    setBroadcastMode,
     setChatboxEnabled,
     setChatboxOnlyMode,
     setChatboxCustomPinnedEnabled,
