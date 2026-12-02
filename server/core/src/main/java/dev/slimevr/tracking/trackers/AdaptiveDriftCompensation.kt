@@ -117,7 +117,7 @@ object AdaptiveDriftCompensation {
 			}
 
 			val references = selectReferences(target, trackers, nowNanos)
-			if (references.size < 2 || references.none(::isWorldAnchor)) {
+			if (references.none(::isWorldAnchor) || references.all(::isWorldAnchor)) {
 				freeze(state, AdaptiveDriftFreezeReason.NO_REFERENCE)
 				continue
 			}
@@ -154,14 +154,21 @@ object AdaptiveDriftCompensation {
 			}
 
 			val referenceDeltas = yawDeltas.dropLast(1)
-			val referenceYaw = referenceDeltas[references.indexOfFirst(::isWorldAnchor)]
-			val disagreement = referenceDeltas.maxOf { abs(wrapRadians(it - referenceYaw)) }
+			val anchorYaw = referenceDeltas[references.indexOfFirst(::isWorldAnchor)]
+			val disagreement = referenceDeltas.maxOf { abs(wrapRadians(it - anchorYaw)) }
 			state.confidence = calculateConfidence(references.size, disagreement)
 			if (disagreement > MAX_REFERENCE_DISAGREEMENT_RAD || state.confidence < MIN_CONFIDENCE) {
 				freeze(state, AdaptiveDriftFreezeReason.REFERENCE_DISAGREEMENT)
 				continue
 			}
 
+			// Unwrap the body deltas around the anchor before taking their median.
+			val bodyYawOffsets = referenceDeltas.indices
+				.filterNot { isWorldAnchor(references[it]) }
+				.map { wrapRadians(referenceDeltas[it] - anchorYaw) }
+				.sorted()
+			val middle = bodyYawOffsets.size / 2
+			val referenceYaw = anchorYaw + (bodyYawOffsets[(bodyYawOffsets.size - 1) / 2] + bodyYawOffsets[middle]) / 2f
 			val residual = wrapRadians(yawDeltas.last() - referenceYaw)
 			val globalCorrection = target.resetsHandler.globalDriftCorrectionRadians
 			state.acceptedCorrectionRad?.let { target.resetsHandler.setAdaptiveYawCorrectionTarget(it - globalCorrection, dt) }

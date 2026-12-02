@@ -68,6 +68,29 @@ class AdaptiveDriftCompensationTests {
 	}
 
 	@Test
+	fun `a slow seated head turn does not become thigh drift`() {
+		val thigh = imu(51, TrackerPosition.LEFT_UPPER_LEG)
+		val hip = imu(52, TrackerPosition.HIP)
+		val hmd = opticalHead(53)
+		val trackers = listOf(thigh, hip, hmd)
+		val start = System.nanoTime()
+		hip.dataTick(start)
+
+		repeat(351) { index ->
+			val timestamp = start + index * 100_000_000L
+			val yawDegrees = (index - 50).coerceAtLeast(0) * (8f / 300f)
+			hmd.setRotation(Quaternion.rotationAroundYAxis(yawDegrees * PI.toFloat() / 180f))
+			hmd.dataTick(timestamp)
+			thigh.dataTick(timestamp)
+			AdaptiveDriftCompensation.update(trackers, timestamp)
+		}
+
+		assertEquals(1, thigh.config.totalDriftObservations)
+		assertEquals(0f, thigh.config.learnedDriftRateDegPerMin, 0.001f)
+		assertEquals(0f, thigh.resetsHandler.adaptiveYawCorrectionDegrees, 0.001f)
+	}
+
+	@Test
 	fun `large slow pose change cannot become a drift rate or live correction`() {
 		val target = imu(21, TrackerPosition.CHEST)
 		val hip = imu(22, TrackerPosition.HIP)

@@ -178,27 +178,10 @@ class TrackerResetsHandler(val tracker: Tracker) {
 			config.adaptiveDriftConfidence = 0f
 			config.adaptiveDriftLastAcceptedAt = 0L
 		}
+		// Discard rates seeded by old factory profiles before any observations.
+		if (config.totalDriftObservations == 0) config.learnedDriftRateDegPerMin = 0f
 		if (usesBnoDriftProfile(config)) compensateDrift = false
 		refreshDriftCompensationEnabled()
-		if (!config.autoLearnDrift || usesBnoDriftProfile(config) ||
-			config.totalDriftObservations != 0 || config.learnedDriftRateDegPerMin != 0f
-		) return
-
-		// Factory profiles are priors for the estimator. They never enable the global model.
-		config.learnedDriftRateDegPerMin = when (config.imuProfileOverride?.lowercase()) {
-			"mpu6050" -> 4.5f
-			"bmi160" -> 3.15f
-			"lsm6_icm" -> 0.85f
-			else -> {
-				val imuName = tracker.imuType?.name.orEmpty()
-				when {
-					imuName.contains("6050") || imuName.contains("6500") -> 4.5f
-					imuName.contains("160") -> 3.15f
-					imuName.contains("270") || imuName.contains("LSM") || imuName.contains("42688") -> 0.85f
-					else -> 0f
-				}
-			}
-		}
 	}
 
 	internal fun canLearnAdaptiveDrift(): Boolean {

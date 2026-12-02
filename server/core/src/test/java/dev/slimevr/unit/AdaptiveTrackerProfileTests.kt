@@ -1,7 +1,6 @@
 package dev.slimevr.unit
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import dev.slimevr.config.TrackerConfig
+import dev.slimevr.config.ConfigManager
 import dev.slimevr.config.config
 import dev.slimevr.math.Angle
 import dev.slimevr.tracking.telemetry.TrackerTelemetryLogger
@@ -15,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.PI
 
@@ -64,14 +64,20 @@ class AdaptiveTrackerProfileTests {
 	}
 
 	@Test
-	fun `test MPU6050 preset seeds 4_5 deg per min`() {
-		val tracker = createImuTracker(name = "PresetMPU")
-		tracker.config.imuProfileOverride = "mpu6050"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
+	fun `unmeasured IMU profiles start at zero drift`() {
+		for (profile in listOf("mpu6050", "bmi160", "lsm6_icm")) {
+			val tracker = createImuTracker(name = "Preset-$profile")
+			tracker.resetsHandler.setAdaptiveProfileOverride(profile)
 
-		assertEquals(4.5f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
-		assertFalse(tracker.resetsHandler.compensateDrift)
-		assertEquals(0.0f, tracker.resetsHandler.adaptiveYawCorrectionDegrees, 0.001f)
+			assertEquals(0f, tracker.config.learnedDriftRateDegPerMin, profile)
+			assertEquals(0, tracker.config.totalDriftObservations, profile)
+			assertEquals(0f, tracker.resetsHandler.adaptiveYawCorrectionDegrees, profile)
+		}
+
+		val tracker = createImuTracker(IMUType.MPU6050, "LegacyMPU6050Prior")
+		tracker.config.learnedDriftRateDegPerMin = 4.5f
+		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
+		assertEquals(0f, tracker.config.learnedDriftRateDegPerMin)
 	}
 
 	@Test
@@ -88,26 +94,6 @@ class AdaptiveTrackerProfileTests {
 	}
 
 	@Test
-	fun `test BMI160 preset seeds 3_15 deg per min`() {
-		val tracker = createImuTracker(name = "PresetBMI")
-		tracker.config.imuProfileOverride = "bmi160"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
-
-		assertEquals(3.15f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
-		assertFalse(tracker.resetsHandler.compensateDrift)
-	}
-
-	@Test
-	fun `test LSM6_ICM preset seeds 0_85 deg per min`() {
-		val tracker = createImuTracker(name = "PresetLSM")
-		tracker.config.imuProfileOverride = "lsm6_icm"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
-
-		assertEquals(0.85f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
-		assertFalse(tracker.resetsHandler.compensateDrift)
-	}
-
-	@Test
 	fun `test BNO085 preset disables drift compensation`() {
 		val tracker = createImuTracker(IMUType.BNO085, "PresetBNO")
 		tracker.config.imuProfileOverride = "bno085"
@@ -120,9 +106,8 @@ class AdaptiveTrackerProfileTests {
 	@Test
 	fun `test resetLearnedDrift clears learned drift`() {
 		val tracker = createImuTracker(name = "ResetLearned")
-		tracker.config.imuProfileOverride = "mpu6050"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
-		assertEquals(4.5f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
+		tracker.config.learnedDriftRateDegPerMin = 4.5f
+		tracker.config.totalDriftObservations = 2
 
 		tracker.resetsHandler.resetLearnedDrift()
 		assertEquals(0.0f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
@@ -135,7 +120,7 @@ class AdaptiveTrackerProfileTests {
 
 		tracker.resetsHandler.setAdaptiveProfileOverride("mpu6050")
 		assertEquals("mpu6050", tracker.config.imuProfileOverride)
-		assertEquals(4.5f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
+		assertEquals(0f, tracker.config.learnedDriftRateDegPerMin)
 		assertFalse(tracker.resetsHandler.compensateDrift)
 
 		tracker.resetsHandler.setAdaptiveProfileOverride("bno085")
@@ -169,11 +154,33 @@ class AdaptiveTrackerProfileTests {
 	}
 
 	@Test
-	fun `missing auto learn setting defaults on and saved false remains an override`() {
-		val mapper = ObjectMapper()
-		assertTrue(mapper.readValue("{}", TrackerConfig::class.java).autoLearnDrift)
-		assertFalse(mapper.readValue("""{"autoLearnDrift":false}""", TrackerConfig::class.java).autoLearnDrift)
-		assertTrue(mapper.readValue("""{"autoLearnDrift":true}""", TrackerConfig::class.java).autoLearnDrift)
+	fun `load enables legacy adaptive learning once and keeps later opt outs`(@TempDir directory: Path) {
+		val path = directory.resolve("vrconfig.yml")
+		Files.writeString(
+			path,
+			"""
+			modelVersion: "15"
+			trackers:
+			  legacy:
+			    autoLearnDrift: false
+			  optedOut:
+			    autoLearnDrift: false
+			    adaptiveDriftOptInMigrated: true
+			  missingSetting: {}
+			""".trimIndent(),
+		)
+
+		val configManager = ConfigManager(path.toString())
+		configManager.loadConfig()
+		val trackers = configManager.vrConfig.getTrackers()
+		assertTrue(trackers.getValue("legacy").autoLearnDrift)
+		assertFalse(trackers.getValue("optedOut").autoLearnDrift)
+		assertTrue(trackers.getValue("missingSetting").autoLearnDrift)
+
+		trackers.getValue("legacy").autoLearnDrift = false
+		assertTrue(configManager.saveConfig())
+		configManager.loadConfig()
+		assertFalse(configManager.vrConfig.getTrackers().getValue("legacy").autoLearnDrift)
 	}
 
 	@Test

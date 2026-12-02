@@ -58,6 +58,20 @@ public class ConfigManager {
 			this.vrConfig = new VRConfig();
 		}
 		this.vrConfig.getDriftCompensation().sanitize();
+
+		boolean migrated = false;
+		for (var tracker : this.vrConfig.getTrackers().values()) {
+			if (tracker.getAdaptiveDriftOptInMigrated()) {
+				continue;
+			}
+			// Older versions persisted false even when the user had not opted out.
+			tracker.setAutoLearnDrift(true);
+			tracker.setAdaptiveDriftOptInMigrated(true);
+			migrated = true;
+		}
+		if (migrated) {
+			saveConfig();
+		}
 	}
 
 	static public void atomicMove(Path from, Path to) throws IOException {

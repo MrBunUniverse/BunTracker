@@ -28,8 +28,8 @@ class TrackerConfig {
 	// Adaptive Drift Profile & Persistent IMU Memory
 	var learnedDriftRateDegPerMin: Float = 0.0f
 	var totalDriftObservations: Int = 0
-	// Legacy files stored forced and manual opt-outs as the same boolean.
 	var autoLearnDrift: Boolean = true
+	var adaptiveDriftOptInMigrated: Boolean = false
 	var imuProfileOverride: String? = null
 	var adaptiveDriftModelVersion: Int = 1
 	var adaptiveDriftConfidence: Float = 0.0f
@@ -46,6 +46,7 @@ class TrackerConfig {
 	constructor(tracker: Tracker) {
 		this.designation = if (tracker.trackerPosition != null) tracker.trackerPosition!!.designation else null
 		this.customName = tracker.customName
+		adaptiveDriftOptInMigrated = true
 		allowDriftCompensation = tracker.isImu() && tracker.imuType?.name?.contains("BNO") != true
 		shouldHaveMagEnabled = tracker.isImu()
 	}
