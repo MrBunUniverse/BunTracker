@@ -596,6 +596,8 @@ class Tracker @JvmOverloads constructor(
 	/** Gets the sensor-space acceleration without reset or mounting corrections. */
 	fun getRawAcceleration(): Vector3 = _acceleration
 
+	internal val latestRotationSampleNanos: Long get() = timeAtLastRotationTimestampNanos
+
 	/**
 	 * Gets the raw (unadjusted) rotation of the tracker.
 	 * If this is an IMU, this will be the raw sensor rotation.

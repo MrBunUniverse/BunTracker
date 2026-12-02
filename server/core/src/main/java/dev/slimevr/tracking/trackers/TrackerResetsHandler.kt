@@ -47,7 +47,6 @@ class TrackerResetsHandler(val tracker: Tracker) {
 	private var driftPrediction = false
 	private var driftCompensationEnabled = false
 	private var adaptiveYawCorrectionRad = 0f
-	private var adaptiveYawTargetRad = 0f
 	private var adaptiveConfigDirty = false
 	private var lastAdaptiveConfigSaveAt = 0L
 	private var armsResetMode = ArmsResetModes.BACK
@@ -159,89 +158,53 @@ class TrackerResetsHandler(val tracker: Tracker) {
 		val maxResets = config.maxResets.coerceIn(DriftCompensationConfig.MIN_MAX_RESETS, DriftCompensationConfig.MAX_MAX_RESETS)
 		if (maxResets != driftModel.capacity) driftModel.resize(maxResets)
 
-		seedLearnedDriftIfEmpty()
-		val isBno = tracker.config.imuProfileOverride?.equals("bno085", ignoreCase = true) == true ||
-			(tracker.imuType?.name?.contains("BNO") == true && (tracker.config.imuProfileOverride.isNullOrEmpty() || tracker.config.imuProfileOverride.equals("auto", ignoreCase = true)))
-		compensateDrift = !isBno && (config.enabled || (tracker.config.autoLearnDrift && tracker.config.learnedDriftRateDegPerMin != 0.0f))
+		compensateDrift = !usesBnoDriftProfile(tracker.config) && config.enabled
 		refreshDriftCompensationEnabled()
 	}
 
-	fun seedLearnedDriftIfEmpty() {
-		// Seeding belongs to adaptive learning; never revive stored memory while it is off.
-		if (!tracker.config.autoLearnDrift) return
-		if (driftModel.size == 0 && tracker.isImu()) {
-			var effectiveRate = tracker.config.learnedDriftRateDegPerMin
-			val override = tracker.config.imuProfileOverride ?: "auto"
-			if (override.equals("bno085", ignoreCase = true)) {
-				effectiveRate = 0.0f
-				compensateDrift = false
-			} else if (effectiveRate == 0.0f) {
-				// Seed baseline if a known profile preset or IMU is active
-				effectiveRate = when (override.lowercase()) {
-					"mpu6050" -> 4.5f
-
-					"bmi160" -> 3.15f
-
-					"lsm6_icm" -> 0.85f
-
-					else -> {
-						val imuName = tracker.imuType?.name ?: ""
-						when {
-							imuName.contains("6050") || imuName.contains("6500") -> 4.5f
-							imuName.contains("160") -> 3.15f
-							imuName.contains("270") || imuName.contains("LSM") || imuName.contains("42688") -> 0.85f
-							imuName.contains("BNO") -> 0.0f
-							else -> 0.0f
-						}
-					}
-				}
-				if (effectiveRate != 0.0f) {
-					tracker.config.learnedDriftRateDegPerMin = effectiveRate
-				}
-			}
-
-			// A profile seed is only a migration prior. It is not applied as active
-			// compensation until measured observations have earned confidence.
-			if (effectiveRate != 0.0f &&
-				effectiveRate.isFinite() &&
-				tracker.config.totalDriftObservations > 0 &&
-				tracker.config.adaptiveDriftLastAcceptedAt <= 0L
-			) {
-				val baselineMinutes = 5.0f
-				val seedAngleRad = Math.toRadians((effectiveRate * baselineMinutes).toDouble()).toFloat()
-				// seed() drops non-finite or implausible values.
-				driftModel.seed(seedAngleRad, (baselineMinutes * 60000L).toLong(), monotonicMs())
-			}
-		}
+	private fun usesBnoDriftProfile(config: TrackerConfig): Boolean {
+		val override = config.imuProfileOverride?.lowercase()
+		return override == "bno085" ||
+			((override.isNullOrEmpty() || override == "auto") && tracker.imuType?.name?.contains("BNO") == true)
 	}
 
 	fun readAdaptiveProfile(config: TrackerConfig) {
-		seedLearnedDriftIfEmpty()
-		val isBno = tracker.config.imuProfileOverride?.equals("bno085", ignoreCase = true) == true ||
-			(tracker.imuType?.name?.contains("BNO") == true && (tracker.config.imuProfileOverride.isNullOrEmpty() || tracker.config.imuProfileOverride.equals("auto", ignoreCase = true)))
-		if (isBno) {
-			compensateDrift = false
-		} else if (tracker.config.autoLearnDrift && tracker.config.learnedDriftRateDegPerMin != 0.0f) {
-			compensateDrift = true
+		rebaseAdaptiveCorrectionForReset()
+		if (!validAdaptiveDriftRate(config.learnedDriftRateDegPerMin) ||
+			config.totalDriftObservations < 0 || config.adaptiveDriftConfidence !in 0f..1f
+		) {
+			config.learnedDriftRateDegPerMin = 0f
+			config.totalDriftObservations = 0
+			config.adaptiveDriftConfidence = 0f
+			config.adaptiveDriftLastAcceptedAt = 0L
 		}
-		if (!isBno && allowDriftCompensation) restoreAdaptiveDriftModel()
+		if (usesBnoDriftProfile(config)) compensateDrift = false
 		refreshDriftCompensationEnabled()
+		if (!config.autoLearnDrift || usesBnoDriftProfile(config) ||
+			config.totalDriftObservations != 0 || config.learnedDriftRateDegPerMin != 0f
+		) return
+
+		// Factory profiles are priors for the estimator. They never enable the global model.
+		config.learnedDriftRateDegPerMin = when (config.imuProfileOverride?.lowercase()) {
+			"mpu6050" -> 4.5f
+			"bmi160" -> 3.15f
+			"lsm6_icm" -> 0.85f
+			else -> {
+				val imuName = tracker.imuType?.name.orEmpty()
+				when {
+					imuName.contains("6050") || imuName.contains("6500") -> 4.5f
+					imuName.contains("160") -> 3.15f
+					imuName.contains("270") || imuName.contains("LSM") || imuName.contains("42688") -> 0.85f
+					else -> 0f
+				}
+			}
+		}
 	}
 
-	/** Restores only measured model state; profile defaults remain a weak prior. */
-	private fun restoreAdaptiveDriftModel() {
-		adaptiveYawCorrectionRad = 0f
-		adaptiveYawTargetRad = 0f
-		val acceptedAt = tracker.config.adaptiveDriftLastAcceptedAt
-		if (!tracker.config.autoLearnDrift || tracker.config.totalDriftObservations <= 0 || acceptedAt <= 0L) return
-
-		val elapsedMs = (System.currentTimeMillis() - acceptedAt).coerceAtLeast(0L)
-		// learnedDriftRate is the measured sensor drift direction; runtime
-		// compensation applies its inverse.
-		val predictedDegrees = (-tracker.config.learnedDriftRateDegPerMin * elapsedMs / 60000.0f)
-			.coerceIn(-45.0f, 45.0f)
-		adaptiveYawCorrectionRad = Math.toRadians(predictedDegrees.toDouble()).toFloat()
-		adaptiveYawTargetRad = adaptiveYawCorrectionRad
+	internal fun canLearnAdaptiveDrift(): Boolean {
+		if (!tracker.isImu() || !allowDriftCompensation) return false
+		val config = tracker.config
+		return config.autoLearnDrift && !config.adaptiveDriftLearningPaused && !usesBnoDriftProfile(config)
 	}
 
 	/**
@@ -250,25 +213,21 @@ class TrackerResetsHandler(val tracker: Tracker) {
 	 */
 	fun setAdaptiveYawCorrectionTarget(targetRadians: Float, deltaTimeSeconds: Float) {
 		if (!targetRadians.isFinite() || !deltaTimeSeconds.isFinite()) return
-		adaptiveYawTargetRad = wrapRadians(targetRadians)
-		val error = wrapRadians(adaptiveYawTargetRad - adaptiveYawCorrectionRad)
+		val error = boundedAdaptiveYawCorrection(targetRadians) - adaptiveYawCorrectionRad
 		val maxStep = Math.toRadians((3.0f * deltaTimeSeconds.coerceIn(0f, 0.1f)).toDouble()).toFloat()
-		adaptiveYawCorrectionRad = wrapRadians(
-			adaptiveYawCorrectionRad + error.coerceIn(-maxStep, maxStep),
-		)
+		adaptiveYawCorrectionRad += error.coerceIn(-maxStep, maxStep)
 	}
 
 	fun clearAdaptiveYawCorrection() {
 		adaptiveYawCorrectionRad = 0f
-		adaptiveYawTargetRad = 0f
 	}
 
-	/**
-	 * Re-anchors live adaptive state after a user calibration without deleting
-	 * the persistent learned rate. The next stable-pose window must start from
-	 * the new reset reference instead of applying the old pose's correction.
-	 */
+	internal var adaptiveReferenceRevision = 0L
+		private set
+
+	/** Discards the live yaw offset when calibration changes its reference frame. */
 	private fun rebaseAdaptiveCorrectionForReset() {
+		adaptiveReferenceRevision++
 		clearAdaptiveYawCorrection()
 		AdaptiveDriftCompensation.clear(tracker)
 	}
@@ -294,14 +253,17 @@ class TrackerResetsHandler(val tracker: Tracker) {
 	/** Restores the model that was accepted immediately before the current one. */
 	fun restorePreviousAdaptiveDriftModel(): Boolean {
 		val config = tracker.config
-		if (!config.hasPreviousAdaptiveDriftModel) return false
+		if (!config.hasPreviousAdaptiveDriftModel ||
+			!validAdaptiveDriftRate(config.previousLearnedDriftRateDegPerMin) ||
+			config.previousTotalDriftObservations < 0 ||
+			config.previousAdaptiveDriftConfidence !in 0f..1f ||
+			config.previousAdaptiveDriftLastAcceptedAt !in 0L..System.currentTimeMillis()
+		) return false
 		config.learnedDriftRateDegPerMin = config.previousLearnedDriftRateDegPerMin
 		config.totalDriftObservations = config.previousTotalDriftObservations
 		config.adaptiveDriftConfidence = config.previousAdaptiveDriftConfidence
 		config.adaptiveDriftLastAcceptedAt = config.previousAdaptiveDriftLastAcceptedAt
-		clearAdaptiveYawCorrection()
-		restoreAdaptiveDriftModel()
-		AdaptiveDriftCompensation.clear(tracker)
+		rebaseAdaptiveCorrectionForReset()
 		if (VRServer.instanceInitialized) VRServer.instance.configManager.saveConfig()
 		return true
 	}
@@ -320,12 +282,8 @@ class TrackerResetsHandler(val tracker: Tracker) {
 		flushAdaptiveConfigPersistence()
 	}
 
-	private fun wrapRadians(value: Float): Float {
-		var wrapped = value
-		while (wrapped > Math.PI.toFloat()) wrapped -= (Math.PI * 2.0).toFloat()
-		while (wrapped < -Math.PI.toFloat()) wrapped += (Math.PI * 2.0).toFloat()
-		return wrapped
-	}
+	internal fun boundedAdaptiveYawCorrection(value: Float): Float =
+		value.coerceIn(-MAX_ADAPTIVE_CORRECTION_RAD, MAX_ADAPTIVE_CORRECTION_RAD)
 
 	fun setAdaptiveProfileOverride(profile: String) {
 		val normalized = profile.trim().lowercase().takeIf { it in setOf("auto", "mpu6050", "bmi160", "lsm6_icm", "bno085") }
@@ -357,17 +315,17 @@ class TrackerResetsHandler(val tracker: Tracker) {
 
 	/** Yaw correction the global drift compensation applies right now, in degrees. */
 	val globalDriftCorrectionDegrees: Float
-		get() = if (driftCompensationEnabled) {
-			Math.toDegrees(driftModel.correction(monotonicMs(), driftAmount, driftPrediction).toDouble()).toFloat()
-		} else {
-			0f
-		}
+		get() = Math.toDegrees(globalDriftCorrectionRadians.toDouble()).toFloat()
+
+	internal val globalDriftCorrectionRadians: Float
+		get() = if (driftCompensationEnabled) driftModel.correction(monotonicMs(), driftAmount, driftPrediction) else 0f
 
 	/**
 	 * The current drift interval crossed a yaw discontinuity (recovery
 	 * realignment, reboot, mounting change). The next reset only re-baselines.
 	 */
 	fun invalidateDriftInterval() {
+		adaptiveReferenceRevision++
 		driftModel.invalidateInterval()
 	}
 
@@ -377,7 +335,6 @@ class TrackerResetsHandler(val tracker: Tracker) {
 	fun clearDriftCompensation() {
 		driftModel.clear()
 		adaptiveYawCorrectionRad = 0f
-		adaptiveYawTargetRad = 0f
 	}
 
 	/**
@@ -389,6 +346,7 @@ class TrackerResetsHandler(val tracker: Tracker) {
 		tracker.config.adaptiveDriftConfidence = 0.0f
 		tracker.config.adaptiveDriftLastAcceptedAt = 0L
 		tracker.config.adaptiveDriftModelVersion = 1
+		tracker.config.hasPreviousAdaptiveDriftModel = false
 		clearDriftCompensation()
 		AdaptiveDriftCompensation.clear(tracker)
 		if (VRServer.instanceInitialized) {
@@ -396,46 +354,31 @@ class TrackerResetsHandler(val tracker: Tracker) {
 		}
 	}
 
-	/**
-	 * Records a drift observation obtained from an independent tracker reference.
-	 *
-	 * Reconnect recovery is deliberately the only automatic reference source here:
-	 * the correction is measured after a real outage and validated against multiple
-	 * trackers, so normal body motion and Stay Aligned's own correction are not
-	 * mistaken for sensor drift.
-	 */
-	fun learnDriftObservation(observedYaw: Float, elapsedMs: Long, confidence: Float) {
-		if (!tracker.isImu() || !tracker.config.autoLearnDrift || elapsedMs < 30_000L || confidence < 0.75f) return
-		if (!observedYaw.isFinite() || !confidence.isFinite()) return
+	/** Records measured sensor yaw drift from a validated reset or stable-pose window. */
+	fun learnDriftObservation(observedYaw: Float, elapsedMs: Long, confidence: Float): Boolean {
+		if (!canLearnAdaptiveDrift() || tracker.status != TrackerStatus.OK || tracker.needReset ||
+			tracker.recovery.activeForSkeleton || confidence !in 0.75f..1f
+		) return false
+		val observedRate = adaptiveDriftRate(observedYaw, elapsedMs) ?: return false
 
-		val elapsedMinutes = elapsedMs / 60000.0f
-		if (elapsedMinutes <= 0.0f) return
-
-		var observedRate = Math.toDegrees(observedYaw.toDouble()).toFloat() / elapsedMinutes
-		while (observedRate > 180.0f) observedRate -= 360.0f
-		while (observedRate < -180.0f) observedRate += 360.0f
-		// A larger value is more likely to be a mounting change than gyro drift.
-		if (abs(observedRate) > 20.0f) return
-
-		val observationCount = tracker.config.totalDriftObservations
+		val config = tracker.config
+		val observationCount = config.totalDriftObservations.coerceIn(0, Int.MAX_VALUE - 1)
 		val alpha = if (observationCount < 3) 0.35f else 0.15f
-		val currentRate = tracker.config.learnedDriftRateDegPerMin
-		tracker.config.previousLearnedDriftRateDegPerMin = currentRate
-		tracker.config.previousTotalDriftObservations = observationCount
-		tracker.config.previousAdaptiveDriftConfidence = tracker.config.adaptiveDriftConfidence
-		tracker.config.previousAdaptiveDriftLastAcceptedAt = tracker.config.adaptiveDriftLastAcceptedAt
-		tracker.config.hasPreviousAdaptiveDriftModel = true
-		tracker.config.learnedDriftRateDegPerMin =
-			((1.0f - alpha) * currentRate + alpha * observedRate).coerceIn(-20.0f, 20.0f)
-		tracker.config.totalDriftObservations = observationCount + 1
-		tracker.config.adaptiveDriftModelVersion = 1
-		tracker.config.adaptiveDriftConfidence = confidence.coerceIn(0f, 1f)
-		tracker.config.adaptiveDriftLastAcceptedAt = System.currentTimeMillis()
+		val currentRate = config.learnedDriftRateDegPerMin.takeIf(::validAdaptiveDriftRate) ?: 0f
+		config.previousLearnedDriftRateDegPerMin = currentRate
+		config.previousTotalDriftObservations = observationCount
+		config.previousAdaptiveDriftConfidence = config.adaptiveDriftConfidence.takeIf { it in 0f..1f } ?: 0f
+		config.previousAdaptiveDriftLastAcceptedAt = config.adaptiveDriftLastAcceptedAt
+		config.hasPreviousAdaptiveDriftModel = true
+		config.learnedDriftRateDegPerMin = ((1f - alpha) * currentRate + alpha * observedRate)
+			.coerceIn(-MAX_ADAPTIVE_RATE_DEG_MIN, MAX_ADAPTIVE_RATE_DEG_MIN)
+		config.totalDriftObservations = observationCount + 1
+		config.adaptiveDriftModelVersion = 1
+		config.adaptiveDriftConfidence = confidence
+		config.adaptiveDriftLastAcceptedAt = System.currentTimeMillis()
 		markAdaptiveConfigDirty()
+		return true
 	}
-
-	/** Stable-pose observations share the same safety and persistence gate. */
-	fun learnStablePoseObservation(observedYaw: Float, elapsedMs: Long, confidence: Float) = learnDriftObservation(observedYaw, elapsedMs, confidence)
 
 	/**
 	 * Checks for compensateDrift, allowDriftCompensation, and if
@@ -905,13 +848,24 @@ class TrackerResetsHandler(val tracker: Tracker) {
 	}
 
 	/** Signed shortest yaw of `after / before`, or null when the change is not (close to) a pure world yaw. */
-	private fun pureYawDelta(after: Quaternion, before: Quaternion): Float? {
+	internal fun pureYawDelta(after: Quaternion, before: Quaternion): Float? {
 		val d = (after / before).unit().twinNearest(Quaternion.IDENTITY)
-		if (!d.w.isFinite() || !d.y.isFinite() || hypot(d.x, d.z) > PURE_YAW_MAX_TILT_HALF_SIN) return null
+		if (!d.w.isFinite() || !d.y.isFinite() || !(hypot(d.x, d.z) <= PURE_YAW_MAX_TILT_HALF_SIN)) return null
 		return 2f * atan2(d.y, d.w)
 	}
 
 	companion object {
+		private const val MAX_ADAPTIVE_RATE_DEG_MIN = 20f
+		private val MAX_ADAPTIVE_CORRECTION_RAD = Math.toRadians(45.0).toFloat()
+
+		internal fun validAdaptiveDriftRate(rate: Float): Boolean =
+			rate in -MAX_ADAPTIVE_RATE_DEG_MIN..MAX_ADAPTIVE_RATE_DEG_MIN
+
+		private fun adaptiveDriftRate(yaw: Float, elapsedMs: Long): Float? {
+			if (elapsedMs < 30_000L || yaw !in -PI.toFloat()..PI.toFloat()) return null
+			return (Math.toDegrees(yaw.toDouble()) * 60_000 / elapsedMs).toFloat().takeIf(::validAdaptiveDriftRate)
+		}
+
 		/** sin(1°): tolerates < 2° of tilt change (full resets re-level, so they rarely qualify). */
 		private val PURE_YAW_MAX_TILT_HALF_SIN = sin(Math.toRadians(1.0)).toFloat()
 	}

@@ -47,7 +47,6 @@ class TrackerRecoveryHandler(private val tracker: Tracker) {
 		private const val MAX_STILL_ANGLE_RAD = 2f * PI.toFloat() / 180f
 		private const val MAX_REFERENCE_DISAGREEMENT_RAD = 12f * PI.toFloat() / 180f
 		private const val MIN_REFERENCE_CONFIDENCE = 0.75f
-		private const val MAX_LEARNABLE_CORRECTION_RAD = 45f * PI.toFloat() / 180f
 
 		// How long returning samples stay held while waiting for trusted
 		// references (or stillness) before the tracker's own data is judged.
@@ -105,7 +104,6 @@ class TrackerRecoveryHandler(private val tracker: Tracker) {
 	private var reminded = false
 	private var nextSnapshotAt = 0L
 	private var baselineIntervalMs = 20f
-	private var snapshotCapturedAt = 0L
 	private var snapshotHardwareId: String? = null
 	private var snapshotPosition: TrackerPosition? = null
 	private var snapshotMounting = Quaternion.IDENTITY
@@ -316,7 +314,6 @@ class TrackerRecoveryHandler(private val tracker: Tracker) {
 		snapshotHardwareId = tracker.device?.hardwareIdentifier
 		snapshotPosition = tracker.trackerPosition
 		snapshotMounting = tracker.resetsHandler.mountingOrientation
-		snapshotCapturedAt = now
 		anchorSnapshots.clear()
 		val trackerYaw = yaw(lastGoodRotation)
 		val anchors = candidateAnchors()
@@ -390,12 +387,6 @@ class TrackerRecoveryHandler(private val tracker: Tracker) {
 			return
 		}
 		val correction = wrapAngle(desiredYaw - yaw(currentRotation))
-		if (abs(correction) <= MAX_LEARNABLE_CORRECTION_RAD) {
-			val preAdaptiveRotation = tracker.resetsHandler
-				.getReferenceAdjustedRotationBeforeDrift(tracker.getRawRotation())
-			val observedDrift = wrapAngle(yaw(preAdaptiveRotation) - desiredYaw)
-			tracker.resetsHandler.learnDriftObservation(observedDrift, now - snapshotCapturedAt, referenceConfidence)
-		}
 		// Realignment is a yaw discontinuity; the next reset must not record it as drift.
 		tracker.resetsHandler.invalidateDriftInterval()
 		// The sample already includes the previous fix, so compose with it.

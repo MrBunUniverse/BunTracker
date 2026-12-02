@@ -1,13 +1,10 @@
 package dev.slimevr.tracking.trackers
 
 import dev.slimevr.config.config
-import io.github.axisangles.ktmath.EulerOrder
+import io.github.axisangles.ktmath.Quaternion
 import java.util.IdentityHashMap
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.sin
 
 enum class AdaptiveDriftMode {
 	DISABLED,
@@ -48,6 +45,7 @@ data class AdaptiveDriftStatus(
  */
 object AdaptiveDriftCompensation {
 	private const val UPDATE_INTERVAL_NANOS = 10_000_000L // 100 Hz maximum
+	private const val MAX_UPDATE_GAP_NANOS = 1_000_000_000L
 	private const val STABLE_START_MS = 5_000L
 	private const val EVIDENCE_WINDOW_MS = 30_000L
 	private const val MAX_REFERENCE_DISAGREEMENT_RAD = 12f * (Math.PI.toFloat() / 180f)
@@ -69,74 +67,58 @@ object AdaptiveDriftCompensation {
 		var mode: AdaptiveDriftMode = AdaptiveDriftMode.MONITORING,
 		var reason: AdaptiveDriftFreezeReason = AdaptiveDriftFreezeReason.NO_REFERENCE,
 		var stableSinceNanos: Long = 0L,
-		var learningSinceNanos: Long = 0L,
+		var evidenceSinceNanos: Long = 0L,
+		var evidenceResidualRad: Float = 0f,
+		var evidenceSampleNanos: Long = 0L,
 		var baselineCorrectionRad: Float = 0f,
-		var lastResidualRad: Float = 0f,
+		var acceptedCorrectionRad: Float? = null,
 		var confidence: Float = 0f,
 		var acceptedObservations: Int = 0,
-		var targetPosition: TrackerPosition? = null,
-		var targetMounting: io.github.axisangles.ktmath.Quaternion = io.github.axisangles.ktmath.Quaternion.IDENTITY,
-		var referenceSignature: List<ReferenceSignature> = emptyList(),
-		val baselineYaw: IdentityHashMap<Tracker, Float> = IdentityHashMap(),
+		var signature: List<ReferenceSignature> = emptyList(),
+		val baseline: IdentityHashMap<Tracker, Quaternion> = IdentityHashMap(),
 	)
 
 	private data class ReferenceSignature(
-		val id: Int,
+		val tracker: Tracker,
 		val position: TrackerPosition?,
-		val mounting: io.github.axisangles.ktmath.Quaternion,
+		val revision: Long,
 	)
 
 	/** Builds one shared, bounded-rate snapshot for all physical IMU trackers. */
 	@Synchronized
 	fun update(trackers: List<Tracker>, nowNanos: Long = System.nanoTime(), deltaTimeSeconds: Float = 0.01f) {
-		// Replay/test timelines can restart; a real monotonic clock should not go
-		// backwards, but resetting the scheduler is safer than freezing learning.
-		if (lastUpdateNanos != 0L && nowNanos < lastUpdateNanos) lastUpdateNanos = 0L
-		if (lastUpdateNanos != 0L && nowNanos - lastUpdateNanos < UPDATE_INTERVAL_NANOS) return
-		val elapsedSeconds = if (lastUpdateNanos == 0L) {
-			deltaTimeSeconds
-		} else {
-			((nowNanos - lastUpdateNanos).toDouble() / 1_000_000_000.0).toFloat()
+		val elapsedNanos = nowNanos - lastUpdateNanos
+		if (lastUpdateNanos != 0L && elapsedNanos in 0L until UPDATE_INTERVAL_NANOS) return
+		if (lastUpdateNanos != 0L && elapsedNanos !in 0L..MAX_UPDATE_GAP_NANOS) {
+			states.values.forEach(::resetObservationWindow)
 		}
+		val elapsedSeconds = if (lastUpdateNanos == 0L) deltaTimeSeconds else elapsedNanos / 1_000_000_000f
 		lastUpdateNanos = nowNanos
 		val dt = elapsedSeconds.coerceIn(0.001f, 0.1f)
+		states.keys.retainAll(trackers)
 
 		for (target in trackers) {
-			if (!isTargetEligible(target)) {
-				states[target]?.let {
-					it.mode = AdaptiveDriftMode.DISABLED
-					it.reason = if (target.isImu() && target.config.adaptiveDriftLearningPaused) {
-						AdaptiveDriftFreezeReason.PAUSED
-					} else {
-						AdaptiveDriftFreezeReason.NONE
-					}
-					resetObservationWindow(it)
-				}
+			if (!target.resetsHandler.canLearnAdaptiveDrift() || target.latestRotationSampleNanos == 0L ||
+				target.trackerPosition == null || target.isInternal || target.isComputed
+			) {
+				states.remove(target)
 				continue
 			}
 
 			val state = states.getOrPut(target) { State() }
-			if (state.targetPosition != null &&
-				(state.targetPosition != target.trackerPosition || state.targetMounting != target.resetsHandler.mountingOrientation)
-			) {
-				resetObservationWindow(state)
-			}
-			state.targetPosition = target.trackerPosition
-			state.targetMounting = target.resetsHandler.mountingOrientation
 			if (target.recovery.activeForSkeleton) {
+				freeze(state, AdaptiveDriftFreezeReason.RECOVERY)
 				state.mode = AdaptiveDriftMode.RECOVERING
-				state.reason = AdaptiveDriftFreezeReason.RECOVERY
-				resetObservationWindow(state)
+				continue
+			}
+			if (target.status != TrackerStatus.OK || target.needReset) {
+				freeze(state, AdaptiveDriftFreezeReason.PACKET_QUALITY)
 				continue
 			}
 
-			val references = selectReferences(target, trackers)
-			if (!hasReferenceGeometry(references)) {
+			val references = selectReferences(target, trackers, nowNanos)
+			if (references.size < 2 || references.none(::isWorldAnchor)) {
 				freeze(state, AdaptiveDriftFreezeReason.NO_REFERENCE)
-				continue
-			}
-			if (references.any { it.recovery.activeForSkeleton }) {
-				freeze(state, AdaptiveDriftFreezeReason.RECOVERY)
 				continue
 			}
 			val stability = stabilityEstimator.evaluate(target, references, nowNanos)
@@ -145,63 +127,76 @@ object AdaptiveDriftCompensation {
 				continue
 			}
 
-			val referenceSignature = references.map {
-				ReferenceSignature(it.id, it.trackerPosition, it.resetsHandler.mountingOrientation)
-			}.sortedWith(compareBy({ it.id }, { it.position?.id ?: 0 }))
-			if (state.baselineYaw.isEmpty() || state.referenceSignature != referenceSignature) {
-				beginObservationWindow(state, target, references, nowNanos)
+			val participants = references + target
+			val signature = participants.map {
+				ReferenceSignature(it, it.trackerPosition, it.resetsHandler.adaptiveReferenceRevision)
+			}
+			val rotations = participants.associateWith {
+				it.resetsHandler.getReferenceAdjustedRotationBeforeDrift(it.getRawRotation())
+			}
+			if (rotations.values.any { !hasUsableRotation(it) }) {
+				freeze(state, AdaptiveDriftFreezeReason.PACKET_QUALITY)
+				continue
+			}
+			if (state.signature != signature) {
+				resetObservationWindow(state)
+				state.signature = signature
+				state.baseline.putAll(rotations)
+				state.stableSinceNanos = nowNanos
 			}
 
-			val targetDelta = yawDeltaFromBaseline(target, state)
-			val weightedReferences = references.mapNotNull { reference ->
-				val baseline = state.baselineYaw[reference] ?: return@mapNotNull null
-				YawObservation(yawDelta(reference, baseline), referenceWeight(reference))
+			val yawDeltas = participants.mapNotNull {
+				it.resetsHandler.pureYawDelta(rotations.getValue(it), state.baseline.getValue(it))
 			}
-			if (weightedReferences.isEmpty()) {
-				freeze(state, AdaptiveDriftFreezeReason.NO_REFERENCE)
+			if (yawDeltas.size != participants.size) {
+				freeze(state, AdaptiveDriftFreezeReason.MOVING)
 				continue
 			}
 
-			val referenceYaw = circularMean(weightedReferences)
-			val disagreement = weightedReferences.maxOf { abs(wrapRadians(it.yaw - referenceYaw)) }
-			if (disagreement > MAX_REFERENCE_DISAGREEMENT_RAD) {
+			val referenceDeltas = yawDeltas.dropLast(1)
+			val referenceYaw = referenceDeltas[references.indexOfFirst(::isWorldAnchor)]
+			val disagreement = referenceDeltas.maxOf { abs(wrapRadians(it - referenceYaw)) }
+			state.confidence = calculateConfidence(references.size, disagreement)
+			if (disagreement > MAX_REFERENCE_DISAGREEMENT_RAD || state.confidence < MIN_CONFIDENCE) {
 				freeze(state, AdaptiveDriftFreezeReason.REFERENCE_DISAGREEMENT)
 				continue
 			}
 
-			val residual = wrapRadians(targetDelta - referenceYaw)
-			state.lastResidualRad = residual
-			state.confidence = calculateConfidence(references.size, disagreement)
-			val stableDurationMs = (nowNanos - state.stableSinceNanos).coerceAtLeast(0L) / 1_000_000L
+			val residual = wrapRadians(yawDeltas.last() - referenceYaw)
+			val globalCorrection = target.resetsHandler.globalDriftCorrectionRadians
+			state.acceptedCorrectionRad?.let { target.resetsHandler.setAdaptiveYawCorrectionTarget(it - globalCorrection, dt) }
+			state.reason = AdaptiveDriftFreezeReason.NONE
+			val stableDurationMs = (nowNanos - state.stableSinceNanos) / 1_000_000L
 			if (stableDurationMs < STABLE_START_MS) {
 				state.mode = AdaptiveDriftMode.MONITORING
-				state.reason = AdaptiveDriftFreezeReason.NONE
 				continue
 			}
-
-			if (state.learningSinceNanos == 0L) state.learningSinceNanos = nowNanos
-			if (state.confidence < MIN_CONFIDENCE) {
-				freeze(state, AdaptiveDriftFreezeReason.LOW_CONFIDENCE)
-				continue
+			if (state.evidenceSinceNanos == 0L) {
+				state.evidenceSinceNanos = nowNanos
+				state.evidenceResidualRad = residual
+				state.evidenceSampleNanos = target.latestRotationSampleNanos
+				state.baselineCorrectionRad = (state.acceptedCorrectionRad
+					?: (target.resetsHandler.adaptiveYawCorrectionRadians + globalCorrection))
 			}
-
-			// Keep the correction relative to the pose-window baseline. When a
-			// window is accepted, the baseline is moved forward but the learned
-			// correction remains in place.
-			val desiredCorrection = state.baselineCorrectionRad - residual
-			target.resetsHandler.setAdaptiveYawCorrectionTarget(desiredCorrection, dt)
-			state.mode = if (state.learningSinceNanos + EVIDENCE_WINDOW_MS * 1_000_000L <= nowNanos) {
-				AdaptiveDriftMode.APPLIED
-			} else {
-				AdaptiveDriftMode.LEARNING
-			}
-			state.reason = AdaptiveDriftFreezeReason.NONE
-
-			val evidenceMs = (nowNanos - state.learningSinceNanos) / 1_000_000L
+			val evidenceMs = (nowNanos - state.evidenceSinceNanos) / 1_000_000L
+			state.mode = if (state.acceptedCorrectionRad == null) AdaptiveDriftMode.LEARNING else AdaptiveDriftMode.APPLIED
 			if (evidenceMs >= EVIDENCE_WINDOW_MS) {
-				target.resetsHandler.learnStablePoseObservation(residual, evidenceMs, state.confidence)
+				if (target.latestRotationSampleNanos == state.evidenceSampleNanos) {
+					freeze(state, AdaptiveDriftFreezeReason.PACKET_QUALITY)
+					continue
+				}
+				val measuredYaw = wrapRadians(residual - state.evidenceResidualRad)
+				if (!target.resetsHandler.learnDriftObservation(measuredYaw, evidenceMs, state.confidence)) {
+					freeze(state, AdaptiveDriftFreezeReason.MOVING)
+					continue
+				}
+				val correction = target.resetsHandler.boundedAdaptiveYawCorrection(state.baselineCorrectionRad - measuredYaw)
+				state.acceptedCorrectionRad = correction
+				target.resetsHandler.setAdaptiveYawCorrectionTarget(correction - globalCorrection, dt)
 				state.acceptedObservations = target.config.totalDriftObservations
-				beginObservationWindow(state, target, references, nowNanos)
+				state.baseline.putAll(rotations)
+				state.stableSinceNanos = nowNanos
+				state.evidenceSinceNanos = 0L
 				state.mode = AdaptiveDriftMode.APPLIED
 			}
 			target.resetsHandler.flushAdaptiveConfigPersistence()
@@ -216,14 +211,10 @@ object AdaptiveDriftCompensation {
 		} else {
 			(nowNanos - state.stableSinceNanos).coerceAtLeast(0L) / 1_000_000L
 		}
-		val learningEnabled = tracker.isImu() && tracker.config.autoLearnDrift
-		val defaultMode = when {
-			!learningEnabled -> AdaptiveDriftMode.DISABLED
-			tracker.config.adaptiveDriftLearningPaused -> AdaptiveDriftMode.DISABLED
-			else -> AdaptiveDriftMode.MONITORING
-		}
+		val learningEnabled = tracker.resetsHandler.canLearnAdaptiveDrift()
+		val mode = if (learningEnabled) state?.mode ?: AdaptiveDriftMode.MONITORING else AdaptiveDriftMode.DISABLED
 		return AdaptiveDriftStatus(
-			mode = if (learningEnabled) state?.mode ?: defaultMode else AdaptiveDriftMode.DISABLED,
+			mode = mode,
 			confidence = state?.confidence ?: tracker.config.adaptiveDriftConfidence,
 			stableDurationMs = stableDuration,
 			learnedRateDegPerMin = tracker.config.learnedDriftRateDegPerMin,
@@ -244,97 +235,49 @@ object AdaptiveDriftCompensation {
 		states.remove(tracker)
 	}
 
-	private fun isTargetEligible(tracker: Tracker): Boolean = tracker.isImu() &&
-		tracker.hasRotation &&
-		tracker.trackerPosition != null &&
-		tracker.status.sendData &&
-		!tracker.isInternal &&
-		!tracker.isComputed &&
-		tracker.resetsHandler.allowDriftCompensation &&
-		tracker.config.autoLearnDrift &&
-		!tracker.config.adaptiveDriftLearningPaused
-
-	private fun selectReferences(target: Tracker, trackers: List<Tracker>): List<Tracker> = trackers
+	private fun selectReferences(target: Tracker, trackers: List<Tracker>, nowNanos: Long): List<Tracker> = trackers
 		.asSequence()
 		.filter { it !== target }
-		.filter { it.hasRotation && it.trackerPosition != null && it.status.sendData }
-		.filter { !it.isInternal && !it.isComputed && !it.recovery.activeForSkeleton }
+		.filter { it.hasRotation && it.latestRotationSampleNanos != 0L && it.trackerPosition != null && it.status == TrackerStatus.OK }
+		.filter { !it.isInternal && !it.isComputed && !it.needReset && !it.recovery.activeForSkeleton }
+		.filter { !isWorldAnchor(it) || nowNanos - it.latestRotationSampleNanos in 0L..MAX_UPDATE_GAP_NANOS }
 		.filter { referenceWeight(it) > 0f }
-		.sortedByDescending { referenceWeight(it) }
+		.sortedByDescending(::referenceWeight)
 		.take(6)
 		.toList()
 
-	private fun hasReferenceGeometry(references: List<Tracker>): Boolean {
-		if (references.size < 2) return false
-		val hasStillOpticalHead = references.any { it.isHmd || it.trackerPosition == TrackerPosition.HEAD }
-		val torsoCount = references.count { it.trackerPosition in torsoPositions }
-		// Two torso IMUs can preserve relative torso pose but cannot establish
-		// absolute yaw. Require a world-facing HMD/optical anchor, or at least
-		// three body references before using the fallback consensus.
-		return hasStillOpticalHead || (references.size >= 3 && torsoCount >= 2)
-	}
+	private fun isWorldAnchor(tracker: Tracker): Boolean =
+		!tracker.isImu() && tracker.hasPosition && (tracker.isHmd || tracker.trackerPosition == TrackerPosition.HEAD)
 
-	private fun beginObservationWindow(state: State, target: Tracker, references: List<Tracker>, nowNanos: Long) {
-		state.baselineYaw.clear()
-		state.baselineYaw[target] = currentYaw(target)
-		for (reference in references) state.baselineYaw[reference] = currentYaw(reference)
-		state.referenceSignature = references.map {
-			ReferenceSignature(it.id, it.trackerPosition, it.resetsHandler.mountingOrientation)
-		}.sortedWith(compareBy({ it.id }, { it.position?.id ?: 0 }))
-		state.stableSinceNanos = nowNanos
-		state.learningSinceNanos = 0L
-		state.baselineCorrectionRad = target.resetsHandler.adaptiveYawCorrectionRadians
-		state.lastResidualRad = 0f
-		state.mode = AdaptiveDriftMode.MONITORING
-		state.reason = AdaptiveDriftFreezeReason.NONE
+	private fun hasUsableRotation(rotation: Quaternion): Boolean {
+		val normSquared = rotation.w * rotation.w + rotation.x * rotation.x +
+			rotation.y * rotation.y + rotation.z * rotation.z
+		return normSquared in 0.5f..1.5f
 	}
 
 	private fun resetObservationWindow(state: State) {
-		state.baselineYaw.clear()
-		state.referenceSignature = emptyList()
+		state.baseline.clear()
+		state.signature = emptyList()
 		state.stableSinceNanos = 0L
-		state.learningSinceNanos = 0L
-		state.lastResidualRad = 0f
+		state.evidenceSinceNanos = 0L
+		state.acceptedCorrectionRad = null
 	}
 
 	private fun freeze(state: State, reason: AdaptiveDriftFreezeReason) {
 		state.mode = AdaptiveDriftMode.FROZEN
 		state.reason = reason
+		state.confidence = 0f
 		resetObservationWindow(state)
 	}
 
-	private fun currentYaw(tracker: Tracker): Float = tracker.resetsHandler
-		.getReferenceAdjustedRotationBeforeDrift(tracker.getRawRotation())
-		.toEulerAngles(EulerOrder.YZX).y
-
-	private fun yawDeltaFromBaseline(tracker: Tracker, state: State): Float = yawDelta(tracker, state.baselineYaw[tracker] ?: currentYaw(tracker))
-
-	private fun yawDelta(tracker: Tracker, baseline: Float): Float = wrapRadians(currentYaw(tracker) - baseline)
-
 	private fun referenceWeight(tracker: Tracker): Float = when {
-		tracker.isHmd || tracker.trackerPosition == TrackerPosition.HEAD -> 4f
-
+		isWorldAnchor(tracker) -> 4f
 		tracker.trackerPosition in torsoPositions -> 3f
-
 		tracker.trackerPosition?.isThigh() == true -> 1.75f
-
 		tracker.trackerPosition == TrackerPosition.LEFT_LOWER_LEG ||
 			tracker.trackerPosition == TrackerPosition.RIGHT_LOWER_LEG ||
 			tracker.trackerPosition?.isFoot() == true -> 1f
-
 		else -> 0f
-	}
-
-	private data class YawObservation(val yaw: Float, val weight: Float)
-
-	private fun circularMean(values: List<YawObservation>): Float {
-		var sinSum = 0f
-		var cosSum = 0f
-		for (value in values) {
-			sinSum += sin(value.yaw) * value.weight
-			cosSum += cos(value.yaw) * value.weight
-		}
-		return atan2(sinSum, cosSum)
 	}
 
 	private fun calculateConfidence(referenceCount: Int, disagreement: Float): Float {

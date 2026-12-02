@@ -22,17 +22,18 @@ class PoseStabilityEstimator(
 		references: List<Tracker>,
 		nowNanos: Long = System.nanoTime(),
 	): PoseStabilityResult {
-		if ((references + target).any { it.hasAcceleration && !it.hasFreshAcceleration(nowNanos) }) {
+		if (!hasGoodPacketQuality(target, nowNanos) || references.any { !hasGoodPacketQuality(it, nowNanos) }) {
 			return PoseStabilityResult(false, AdaptiveDriftFreezeReason.PACKET_QUALITY)
 		}
 		if (!isStable(target) || references.any { !isStable(it) }) {
 			return PoseStabilityResult(false, AdaptiveDriftFreezeReason.MOVING)
 		}
-		if (references.any { it.filteringHandler.getPacketJitterMs() > maxPacketJitterMs }) {
-			return PoseStabilityResult(false, AdaptiveDriftFreezeReason.PACKET_QUALITY)
-		}
 		return PoseStabilityResult(true, AdaptiveDriftFreezeReason.NONE)
 	}
+
+	private fun hasGoodPacketQuality(tracker: Tracker, nowNanos: Long): Boolean =
+		(!tracker.hasAcceleration || tracker.hasFreshAcceleration(nowNanos)) &&
+			tracker.filteringHandler.getPacketJitterMs() in 0f..maxPacketJitterMs
 
 	private fun isStable(tracker: Tracker): Boolean = tracker.stayAligned.angularVelocity <= maxAngularVelocityRadPerSec && isGravityStable(tracker)
 
