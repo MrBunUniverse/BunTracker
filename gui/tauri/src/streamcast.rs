@@ -83,17 +83,25 @@ fn exchange(socket: &Path, owner: u32, request: &Value) -> Result<Value, Failure
     let broken = |e: std::io::Error| Failure::Unresponsive(e.to_string());
     let deadline = Instant::now() + IO_TIMEOUT;
     stream.set_write_timeout(Some(IO_TIMEOUT)).map_err(broken)?;
+    stream.set_read_timeout(Some(IO_TIMEOUT)).map_err(broken)?;
     stream.write_all(format!("{request}\n").as_bytes()).map_err(broken)?;
 
     let mut reply = Vec::new();
-    let mut limited = stream.try_clone().map_err(broken)?.take(MAX_REPLY_BYTES + 1);
+    let mut limited = stream.take(MAX_REPLY_BYTES + 1);
     let mut chunk = [0u8; 8192];
     while !reply.contains(&b'\n') {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(Failure::Unresponsive("timed out".into()));
         }
-        limited.get_ref().set_read_timeout(Some(left)).map_err(broken)?;
+        if !reply.is_empty() {
+            // macOS returns EINVAL for SO_RCVTIMEO once the peer has closed, even with unread reply bytes buffered.
+            if let Err(e) = limited.get_ref().set_read_timeout(Some(left)) {
+                if e.kind() != ErrorKind::InvalidInput {
+                    return Err(broken(e));
+                }
+            }
+        }
         match limited.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => reply.extend_from_slice(&chunk[..n]),
@@ -296,21 +304,44 @@ pub async fn streamcast_locate(app: AppHandle, lock: State<'_, StoreLock>) -> Re
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
 
-    fn folder(name: &str) -> PathBuf {
-        let dir = PathBuf::from(format!("/tmp/sc-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+            self.0.join(name)
+        }
     }
 
-    fn owner(dir: &Path) -> u32 {
-        fs::metadata(dir).unwrap().uid()
+    impl AsRef<Path> for TempDir {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn folder(name: &str) -> TempDir {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = PathBuf::from(format!("/tmp/sc-{name}-{}-{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    fn owner(dir: impl AsRef<Path>) -> u32 {
+        fs::metadata(dir.as_ref()).unwrap().uid()
     }
 
     // A fake companion that reads one line and answers with `reply`, returning what it read.
-    fn companion(name: &str, reply: &'static [u8]) -> (PathBuf, thread::JoinHandle<String>) {
+    fn companion(name: &str, reply: &'static [u8]) -> (TempDir, PathBuf, thread::JoinHandle<String>) {
         let dir = folder(name);
         let path = dir.join("c.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -324,7 +355,7 @@ mod tests {
             let _ = stream.write_all(reply);
             String::from_utf8(seen).unwrap()
         });
-        (path, worker)
+        (dir, path, worker)
     }
 
     #[test]
@@ -353,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_good_exchange_returns_the_status() {
-        let (path, worker) = companion(
+        let (_dir, path, worker) = companion(
             "good",
             b"{\"ok\":true,\"protocol\":1,\"appVersion\":\"0.3.0\",\"status\":{\"ready\":true}}\n",
         );
@@ -393,8 +424,24 @@ mod tests {
     #[test]
     fn a_socket_nobody_listens_on_is_absent() {
         let dir = folder("stale");
-        let path = dir.join("c.sock");
-        drop(UnixListener::bind(&path).unwrap());
+        // On macOS, socket() and FIOCLEX are separate syscalls, so a concurrent test's Command::spawn
+        // can briefly inherit the listener fd and keep it accepting after drop(). Re-bind on a fresh
+        // path if that race occurs so the fixture is genuinely stale.
+        let path = (0..16)
+            .find_map(|i| {
+                let candidate = dir.join(format!("c-{i}.sock"));
+                drop(UnixListener::bind(&candidate).unwrap());
+                match UnixStream::connect(&candidate) {
+                    Err(e) if e.kind() == ErrorKind::ConnectionRefused => Some(candidate),
+                    Ok(stream) => {
+                        drop(stream);
+                        let _ = fs::remove_file(&candidate);
+                        None
+                    }
+                    Err(e) => panic!("unexpected probe error for stale socket: {e}"),
+                }
+            })
+            .expect("failed to create a stale socket without an inherited listener");
         assert_eq!(exchange(&path, owner(&dir), &json!({})), Err(Failure::Absent));
     }
 
@@ -423,12 +470,12 @@ mod tests {
 
     #[test]
     fn junk_and_oversized_replies_are_refused() {
-        let (path, worker) = companion("junk", b"not json\n");
+        let (_dir, path, worker) = companion("junk", b"not json\n");
         let junk = exchange(&path, owner(path.parent().unwrap()), &json!({}));
         worker.join().unwrap();
         assert_eq!(junk, Err(Failure::Unresponsive("unreadable reply".into())));
 
-        let (path, worker) = companion("huge", Box::leak(vec![b'x'; 300 * 1024].into_boxed_slice()));
+        let (_dir, path, worker) = companion("huge", Box::leak(vec![b'x'; 300 * 1024].into_boxed_slice()));
         let huge = exchange(&path, owner(path.parent().unwrap()), &json!({}));
         worker.join().unwrap();
         assert_eq!(huge, Err(Failure::Unresponsive("reply too large".into())));
@@ -462,7 +509,6 @@ mod tests {
         assert_eq!(saved_path_from_store(&store), None);
         fs::write(&store, r#"{"streamcastAppPath":"/Applications/QuestStreamCast.app"}"#).unwrap();
         assert_eq!(saved_path_from_store(&store), Some(PathBuf::from("/Applications/QuestStreamCast.app")));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
