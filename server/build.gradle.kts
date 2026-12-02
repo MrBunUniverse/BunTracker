@@ -40,7 +40,7 @@ configure<com.diffplug.gradle.spotless.SpotlessExtension> {
 				"java.util.*,kotlin.math.*,dev.slimevr.autobone.errors.*" +
 				",io.github.axisangles.ktmath.*,kotlinx.atomicfu.*,kotlinx.coroutines.*" +
 				",dev.slimevr.tracking.trackers.*,dev.slimevr.desktop.platform.ProtobufMessages.*" +
-				",solarxr_protocol.rpc.*,kotlinx.coroutines.*,com.illposed.osc.*,android.app.*",
+				",solarxr_protocol.rpc.*,kotlinx.coroutines.*,com.illposed.osc.*",
 			"ij_kotlin_allow_trailing_comma" to true,
 		)
 	val ktlintVersion = "1.8.0"

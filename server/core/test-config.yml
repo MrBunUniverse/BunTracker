@@ -1,6 +1,7 @@
 ---
 server:
   trackerPort: 6969
+  websocketApiAllowRemote: false
   useMagnetometerOnAllTrackers: false
 filters:
   type: "prediction"
@@ -162,10 +163,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.35
     totalDriftObservations: 1
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 1.0
@@ -184,10 +187,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: false
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.0
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: "bno085"
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -206,10 +211,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.0
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -228,10 +235,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.85
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: "lsm6_icm"
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -250,10 +259,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 2.0
     totalDriftObservations: 2
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -272,10 +283,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: -1.0499449
     totalDriftObservations: 1
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.88333213
@@ -294,10 +307,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 1.5
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -316,10 +331,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 2.4499955
     totalDriftObservations: 1
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.9166667
@@ -338,10 +355,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 6.0
     totalDriftObservations: 2
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -360,10 +379,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.0
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: "bno085"
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -382,10 +403,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.0
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: "mpu6050"
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -404,10 +427,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 4.5
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: "mpu6050"
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -426,10 +451,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.0
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -448,10 +475,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.0
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -470,10 +499,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 0.0
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: null
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0
@@ -492,10 +523,12 @@ trackers:
     mountingOrientation: null
     mountingResetOrientation: null
     allowDriftCompensation: true
+    driftOptInMigrated: false
     shouldHaveMagEnabled: true
     learnedDriftRateDegPerMin: 3.15
     totalDriftObservations: 0
-    autoLearnDrift: false
+    autoLearnDrift: true
+    adaptiveDriftOptInMigrated: true
     imuProfileOverride: "bmi160"
     adaptiveDriftModelVersion: 1
     adaptiveDriftConfidence: 0.0

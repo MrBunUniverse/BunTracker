@@ -67,7 +67,7 @@ git diff --name-status --diff-filter=A "$(git merge-base HEAD <commit>)" <commit
 1. Start clean on a new branch, and read the incoming commits first.
 2. Back up the config as described under Rollback.
 3. Merge a stable tag or a chosen commit, never an RC, and stop before committing: `git merge --no-ff --no-commit <commit>`.
-4. Review every incoming path one at a time, both conflicts and files that merged cleanly: `git diff --cached --name-status HEAD`. This fork removed upstream's workflows and Electron host, and a merge can bring them back without a conflict. A workflow runs on GitHub once it is pushed, so read its triggers and permissions. Remove a path you do not want with `git rm -f -- <path>`. Do not remove whole folders of incoming source without reading them.
+4. Review every incoming path one at a time, both conflicts and files that merged cleanly: `git diff --cached --name-status HEAD`. This fork removed upstream's workflows, Electron host, and `server/android` module, and a merge can bring them back without a conflict. Skip or delete any upstream changes under `server/android/**` when merging. A workflow runs on GitHub once it is pushed, so read its triggers and permissions. Remove a path you do not want with `git rm -f -- <path>`. Do not remove whole folders of incoming source without reading them.
 5. Port the GUI changes you need, using the layout table. For a flat commit, map the paths while applying:
 
    ```bash

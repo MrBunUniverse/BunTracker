@@ -9,7 +9,6 @@ Uses only the Python standard library plus Pillow and NumPy (already installed).
 
 Run:
   python3 tools/gui/icon/make-spike-icon.py            # writes tools/gui/icon/icon-1024.png
-  python3 tools/gui/icon/make-spike-icon.py --android  # also updates Android legacy + Play Store PNGs
 Then:
   cd gui/tauri && ./node_modules/.bin/tauri icon ../../tools/gui/icon/icon-1024.png
 """
@@ -48,14 +47,6 @@ CORAL = (224, 144, 126)       # #e0907e --accent-background-30 coral (main pad)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, '..', '..', '..'))
 LOGO_SVG = os.path.join(REPO_ROOT, 'gui', 'app', 'public', 'logo.svg')
-
-ANDROID_MIPMAPS = {
-    'mipmap-mdpi': 48,
-    'mipmap-hdpi': 72,
-    'mipmap-xhdpi': 96,
-    'mipmap-xxhdpi': 144,
-    'mipmap-xxxhdpi': 192,
-}
 
 
 def parse_logo_svg(svg_path: str):
@@ -365,88 +356,15 @@ def render_macos_icon(toes, pad_segments) -> Image.Image:
     )
 
 
-def render_android_icons(toes, pad_segments):
-    """Regenerate smooth Android legacy mipmap PNGs and 512x512 Play Store icon."""
-    android_main = os.path.join(REPO_ROOT, 'server', 'android', 'src', 'main')
-
-    # Play Store icon: 512x512 opaque RGB full-bleed tile
-    play_size = 512
-    full_mask = np.ones((play_size, play_size), dtype=np.float32)
-    play_rgba = render_paw_on_tile(
-        size=play_size,
-        toes=toes,
-        pad_segments=pad_segments,
-        tile_mask=full_mask,
-        tile_y_top=0.0,
-        tile_y_bottom=float(play_size),
-        paw_target_width=play_size * 0.64,
-        shadow=False,
-    )
-    play_path = os.path.join(android_main, 'ic_launcher-playstore.png')
-    play_rgba.convert('RGB').save(play_path, format='PNG', optimize=True)
-    print('wrote', play_path)
-
-    # Legacy rounded-square & round launcher icons rendered at 1024 then Lanczos-scaled
-    sq_margin = 32.0
-    sq_size = OUT - 2.0 * sq_margin
-    sq_poly_hi = continuous_squircle_polygon(
-        sq_margin * SUPERSAMPLE,
-        sq_margin * SUPERSAMPLE,
-        sq_size * SUPERSAMPLE,
-        sq_size * 0.225 * SUPERSAMPLE,
-    )
-    sq_mask = render_polygon_mask(OUT, sq_poly_hi, ss=SUPERSAMPLE)
-    sq_master = render_paw_on_tile(
-        size=OUT,
-        toes=toes,
-        pad_segments=pad_segments,
-        tile_mask=sq_mask,
-        tile_y_top=sq_margin,
-        tile_y_bottom=sq_margin + sq_size,
-        paw_target_width=sq_size * PAW_TILE_RATIO,
-        shadow=False,
-    )
-
-    circ_radius = (OUT - 2.0 * sq_margin) / 2.0
-    circ_mask = render_circle_mask(OUT, OUT / 2.0, OUT / 2.0, circ_radius, ss=SUPERSAMPLE)
-    circ_master = render_paw_on_tile(
-        size=OUT,
-        toes=toes,
-        pad_segments=pad_segments,
-        tile_mask=circ_mask,
-        tile_y_top=OUT / 2.0 - circ_radius,
-        tile_y_bottom=OUT / 2.0 + circ_radius,
-        paw_target_width=(2.0 * circ_radius) * 0.61,
-        shadow=False,
-    )
-
-    for folder, dim in ANDROID_MIPMAPS.items():
-        res_dir = os.path.join(android_main, 'res', folder)
-        sq_path = os.path.join(res_dir, 'ic_launcher.png')
-        rd_path = os.path.join(res_dir, 'ic_launcher_round.png')
-        sq_master.resize((dim, dim), Image.Resampling.LANCZOS).save(sq_path, format='PNG', optimize=True)
-        circ_master.resize((dim, dim), Image.Resampling.LANCZOS).save(rd_path, format='PNG', optimize=True)
-        print('wrote', sq_path)
-        print('wrote', rd_path)
-
-
 def main():
     parser = argparse.ArgumentParser(description='Generate Bun Tracker app icons from logo.svg.')
-    parser.add_argument(
-        '--android',
-        action='store_true',
-        help='Also regenerate Android legacy mipmap PNGs and ic_launcher-playstore.png.',
-    )
-    args = parser.parse_args()
+    parser.parse_args()
 
     toes, pad_segments = parse_logo_svg(LOGO_SVG)
     icon = render_macos_icon(toes, pad_segments)
     out = os.path.join(SCRIPT_DIR, 'icon-1024.png')
     icon.save(out, format='PNG', optimize=True)
     print('wrote', out)
-
-    if args.android:
-        render_android_icons(toes, pad_segments)
 
 
 if __name__ == '__main__':

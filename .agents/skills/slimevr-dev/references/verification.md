@@ -6,7 +6,7 @@ Run checks from the repository root unless a command explicitly changes director
 
 ```bash
 pnpm verify          # whitespace, doc links, launcher, GUI, theme tokens, Tauri crate
-pnpm verify --full   # also protocol, server tests and jar, Tauri app, Android assets
+pnpm verify --full   # also protocol, server tests and jar, Tauri app
 ```
 
 `tools/verify.sh` stops at the first failure. Use the narrower commands below while iterating.
