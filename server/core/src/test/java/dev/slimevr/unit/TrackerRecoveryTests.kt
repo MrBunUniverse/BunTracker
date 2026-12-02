@@ -7,8 +7,10 @@ import dev.slimevr.tracking.trackers.Tracker
 import dev.slimevr.tracking.trackers.TrackerPosition
 import dev.slimevr.tracking.trackers.TrackerRecoveryState
 import dev.slimevr.tracking.trackers.TrackerStatus
+import dev.slimevr.tracking.trackers.TrackerStatusListener
 import dev.slimevr.tracking.trackers.udp.IMUType
 import io.github.axisangles.ktmath.Quaternion
+import io.github.axisangles.ktmath.Vector3
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -37,6 +39,55 @@ class TrackerRecoveryTests {
 		tracker.status = TrackerStatus.DISCONNECTED
 		tracker.dataTick()
 		assertEquals(TrackerStatus.OK, tracker.status)
+	}
+
+	@Test
+	fun `rotation checks a five second outage after acceleration resumes the connection`() {
+		val (configManager, _) = makeServer()
+		configManager.vrConfig.resetsConfig.deadTrackerRecoveryEnabled = true
+		val tracker = makeTracker(131, TrackerPosition.LEFT_UPPER_LEG, imuType = IMUType.MPU6050)
+		val start = System.nanoTime()
+		tracker.status = TrackerStatus.OK
+		tracker.ingestSample(Quaternion.IDENTITY, arrivalTimeNanos = start)
+		tracker.tick(0.001f)
+
+		tracker.status = TrackerStatus.TIMED_OUT
+		val resumedAt = start + 5_000_000_000L
+		tracker.setAcceleration(Vector3.NULL, resumedAt, resumesConnection = true)
+		tracker.tick(0.001f)
+		assertEquals(TrackerStatus.OK, tracker.status)
+		assertEquals(TrackerRecoveryState.NONE, tracker.recovery.state)
+
+		tracker.ingestSample(Quaternion.rotationAroundYAxis(0.5f), arrivalTimeNanos = resumedAt + 10_000_000L)
+		tracker.tick(0.001f)
+		assertEquals(TrackerStatus.BUSY, tracker.status)
+		assertEquals(TrackerRecoveryState.COMPENSATING, tracker.recovery.state)
+	}
+
+	@Test
+	fun `acceleration leaves a scheduled sleeping tracker timed out without status changes`() {
+		val (_, server) = makeServer()
+		val sleepingTracker = makeTracker(132, TrackerPosition.CHEST, usesSleep = true)
+		sleepingTracker.status = TrackerStatus.OK
+		sleepingTracker.setSleepTime(System.currentTimeMillis() - 1L)
+		sleepingTracker.tick(0.001f)
+		assertEquals(TrackerStatus.TIMED_OUT, sleepingTracker.status)
+
+		val transitions = mutableListOf<TrackerStatus>()
+		server.addTrackerStatusListener(object : TrackerStatusListener {
+			override fun onTrackerStatusChanged(tracker: Tracker, oldStatus: TrackerStatus, newStatus: TrackerStatus) {
+				if (tracker === sleepingTracker) transitions.add(newStatus)
+			}
+		})
+		val arrival = System.nanoTime()
+		repeat(2) { index ->
+			sleepingTracker.setAcceleration(Vector3(0f, index + 1f, 0f), arrival + index, resumesConnection = true)
+			sleepingTracker.tick(0.001f)
+		}
+
+		assertEquals(Vector3(0f, 2f, 0f), sleepingTracker.getRawAcceleration())
+		assertEquals(TrackerStatus.TIMED_OUT, sleepingTracker.status)
+		assertTrue(transitions.isEmpty(), transitions.toString())
 	}
 
 	@Test
@@ -589,7 +640,13 @@ class TrackerRecoveryTests {
 		}
 	}
 
-	private fun makeTracker(id: Int, position: TrackerPosition, isHmd: Boolean = false) = Tracker(
+	private fun makeTracker(
+		id: Int,
+		position: TrackerPosition,
+		isHmd: Boolean = false,
+		imuType: IMUType? = if (isHmd) null else IMUType.BMI160,
+		usesSleep: Boolean = false,
+	) = Tracker(
 		device = null,
 		id = id,
 		name = "recovery-$id",
@@ -599,7 +656,8 @@ class TrackerRecoveryTests {
 		hasRotation = true,
 		userEditable = true,
 		isComputed = isHmd,
-		imuType = if (isHmd) null else IMUType.BMI160,
+		imuType = imuType,
+		usesSleep = usesSleep,
 		usesTimeout = true,
 		allowReset = !isHmd,
 		allowMounting = !isHmd,

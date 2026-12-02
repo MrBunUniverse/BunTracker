@@ -126,6 +126,7 @@ class Tracker @JvmOverloads constructor(
 	private var timeAtLastUpdate: Long = monotonicMillis()
 	private var timeAtLastRotationUpdate: Long = timeAtLastUpdate
 	private var timeAtLastRotationTimestampNanos: Long = 0L
+	private var pendingOutageMs = 0L
 	private var timeScheduledSleep: Long = Long.MAX_VALUE
 	private var _rotation = Quaternion.IDENTITY
 	private val pendingSample = AtomicReference<TrackerSample?>(null)
@@ -340,7 +341,7 @@ class Tracker @JvmOverloads constructor(
 		}
 
 		if (usesSleep && status != TrackerStatus.DISCONNECTED) {
-			if (System.currentTimeMillis() > timeScheduledSleep) {
+			if (isPastScheduledSleep()) {
 				status = TrackerStatus.TIMED_OUT
 			}
 			// Want to also use timeout but without following disconnect
@@ -398,9 +399,15 @@ class Tracker @JvmOverloads constructor(
 			processRotationSample(sample.arrivalTimeNanos)
 		} else {
 			newerAcceleration?.let { acceleration ->
-				if (applyAccelerationSample(acceleration) && acceleration.resumesConnection) {
-					timeAtLastUpdate = maxOf(timeAtLastUpdate, acceleration.arrivalTimeNanos / 1_000_000L)
-					// Acceleration proves liveness, but only rotation can validate the held pose.
+				if (applyAccelerationSample(acceleration) && acceleration.resumesConnection &&
+					!(usesSleep && isPastScheduledSleep())
+				) {
+					val arrivalMs = acceleration.arrivalTimeNanos / 1_000_000L
+					// Keep the outage for recovery until a rotation can validate the held pose.
+					if (status == TrackerStatus.TIMED_OUT || status == TrackerStatus.DISCONNECTED) {
+						pendingOutageMs = maxOf(pendingOutageMs, arrivalMs - timeAtLastUpdate)
+					}
+					timeAtLastUpdate = maxOf(timeAtLastUpdate, arrivalMs)
 					resumeAfterTimeout(if (recovery.activeForSkeleton) TrackerStatus.BUSY else TrackerStatus.OK)
 				}
 			}
@@ -437,7 +444,9 @@ class Tracker @JvmOverloads constructor(
 		if (trackRotDirection) {
 			filteringHandler.dataTick(adjustedSample, sampleTimeNanos)
 		}
-		val recovering = recovery.onRotationSample(adjustedSample, silenceMs, now)
+		val outageMs = maxOf(silenceMs, pendingOutageMs)
+		pendingOutageMs = 0L
+		val recovering = recovery.onRotationSample(adjustedSample, outageMs, now)
 		if (recovering) {
 			status = TrackerStatus.BUSY
 		} else {
@@ -457,6 +466,8 @@ class Tracker @JvmOverloads constructor(
 	fun heartbeat() {
 		timeAtLastUpdate = monotonicMillis()
 	}
+
+	private fun isPastScheduledSleep(): Boolean = System.currentTimeMillis() > timeScheduledSleep
 
 	private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
 
