@@ -1,5 +1,6 @@
 package dev.slimevr.unit
 
+import dev.slimevr.config.ConfigManager
 import dev.slimevr.config.config
 import dev.slimevr.math.Angle
 import dev.slimevr.tracking.telemetry.TrackerTelemetryLogger
@@ -11,11 +12,12 @@ import io.github.axisangles.ktmath.Quaternion
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.math.PI
 
-@Disabled("Drift auto-learning is switched off until the recorded-data redesign")
 class AdaptiveTrackerProfileTests {
 
 	private fun createImuTracker(
@@ -62,18 +64,24 @@ class AdaptiveTrackerProfileTests {
 	}
 
 	@Test
-	fun `test MPU6050 preset seeds 4_5 deg per min`() {
-		val tracker = createImuTracker(name = "PresetMPU")
-		tracker.config.imuProfileOverride = "mpu6050"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
+	fun `unmeasured IMU profiles start at zero drift`() {
+		for (profile in listOf("mpu6050", "bmi160", "lsm6_icm")) {
+			val tracker = createImuTracker(name = "Preset-$profile")
+			tracker.resetsHandler.setAdaptiveProfileOverride(profile)
 
-		assertEquals(4.5f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
-		assertTrue(tracker.resetsHandler.compensateDrift)
-		assertEquals(0.0f, tracker.resetsHandler.adaptiveYawCorrectionDegrees, 0.001f)
+			assertEquals(0f, tracker.config.learnedDriftRateDegPerMin, profile)
+			assertEquals(0, tracker.config.totalDriftObservations, profile)
+			assertEquals(0f, tracker.resetsHandler.adaptiveYawCorrectionDegrees, profile)
+		}
+
+		val tracker = createImuTracker(IMUType.MPU6050, "LegacyMPU6050Prior")
+		tracker.config.learnedDriftRateDegPerMin = 4.5f
+		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
+		assertEquals(0f, tracker.config.learnedDriftRateDegPerMin)
 	}
 
 	@Test
-	fun `persisted measured drift restores the inverse correction sign`() {
+	fun `persisted measured drift keeps the rate without replaying an offline yaw offset`() {
 		val tracker = createImuTracker(name = "RestoreMeasuredDrift")
 		tracker.config.learnedDriftRateDegPerMin = 6.0f
 		tracker.config.totalDriftObservations = 2
@@ -81,27 +89,8 @@ class AdaptiveTrackerProfileTests {
 
 		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
 
-		assertEquals(-6.0f, tracker.resetsHandler.adaptiveYawCorrectionDegrees, 0.05f)
-	}
-
-	@Test
-	fun `test BMI160 preset seeds 3_15 deg per min`() {
-		val tracker = createImuTracker(name = "PresetBMI")
-		tracker.config.imuProfileOverride = "bmi160"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
-
-		assertEquals(3.15f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
-		assertTrue(tracker.resetsHandler.compensateDrift)
-	}
-
-	@Test
-	fun `test LSM6_ICM preset seeds 0_85 deg per min`() {
-		val tracker = createImuTracker(name = "PresetLSM")
-		tracker.config.imuProfileOverride = "lsm6_icm"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
-
-		assertEquals(0.85f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
-		assertTrue(tracker.resetsHandler.compensateDrift)
+		assertEquals(6.0f, tracker.config.learnedDriftRateDegPerMin)
+		assertEquals(0f, tracker.resetsHandler.adaptiveYawCorrectionDegrees)
 	}
 
 	@Test
@@ -117,9 +106,8 @@ class AdaptiveTrackerProfileTests {
 	@Test
 	fun `test resetLearnedDrift clears learned drift`() {
 		val tracker = createImuTracker(name = "ResetLearned")
-		tracker.config.imuProfileOverride = "mpu6050"
-		tracker.resetsHandler.readAdaptiveProfile(tracker.config)
-		assertEquals(4.5f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
+		tracker.config.learnedDriftRateDegPerMin = 4.5f
+		tracker.config.totalDriftObservations = 2
 
 		tracker.resetsHandler.resetLearnedDrift()
 		assertEquals(0.0f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
@@ -132,8 +120,8 @@ class AdaptiveTrackerProfileTests {
 
 		tracker.resetsHandler.setAdaptiveProfileOverride("mpu6050")
 		assertEquals("mpu6050", tracker.config.imuProfileOverride)
-		assertEquals(4.5f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
-		assertTrue(tracker.resetsHandler.compensateDrift)
+		assertEquals(0f, tracker.config.learnedDriftRateDegPerMin)
+		assertFalse(tracker.resetsHandler.compensateDrift)
 
 		tracker.resetsHandler.setAdaptiveProfileOverride("bno085")
 		assertEquals("bno085", tracker.config.imuProfileOverride)
@@ -142,8 +130,8 @@ class AdaptiveTrackerProfileTests {
 	}
 
 	@Test
-	fun `high confidence reconnect observation updates persistent drift`() {
-		val tracker = createImuTracker(name = "ReconnectObservation")
+	fun `high confidence sensor observation updates persistent drift`() {
+		val tracker = createImuTracker(name = "DriftObservation")
 		tracker.config.learnedDriftRateDegPerMin = 0.0f
 
 		tracker.resetsHandler.learnDriftObservation(PI.toFloat() / 180f, 60_000L, 1.0f)
@@ -154,7 +142,7 @@ class AdaptiveTrackerProfileTests {
 
 	@Test
 	fun `low confidence short and extreme observations are ignored`() {
-		val tracker = createImuTracker(name = "ReconnectObservationFilters")
+		val tracker = createImuTracker(name = "DriftObservationFilters")
 		tracker.config.learnedDriftRateDegPerMin = 1.5f
 
 		tracker.resetsHandler.learnDriftObservation(PI.toFloat() / 6f, 60_000L, 0.5f)
@@ -163,6 +151,78 @@ class AdaptiveTrackerProfileTests {
 
 		assertEquals(1.5f, tracker.config.learnedDriftRateDegPerMin, 0.001f)
 		assertEquals(0, tracker.config.totalDriftObservations)
+	}
+
+	@Test
+	fun `load enables legacy adaptive learning once and keeps later opt outs`(@TempDir directory: Path) {
+		val path = directory.resolve("vrconfig.yml")
+		Files.writeString(
+			path,
+			"""
+			modelVersion: "15"
+			trackers:
+			  legacy:
+			    autoLearnDrift: false
+			  optedOut:
+			    autoLearnDrift: false
+			    adaptiveDriftOptInMigrated: true
+			  missingSetting: {}
+			""".trimIndent(),
+		)
+
+		val configManager = ConfigManager(path.toString())
+		configManager.loadConfig()
+		val trackers = configManager.vrConfig.getTrackers()
+		assertTrue(trackers.getValue("legacy").autoLearnDrift)
+		assertFalse(trackers.getValue("optedOut").autoLearnDrift)
+		assertTrue(trackers.getValue("missingSetting").autoLearnDrift)
+
+		trackers.getValue("legacy").autoLearnDrift = false
+		assertTrue(configManager.saveConfig())
+		configManager.loadConfig()
+		assertFalse(configManager.vrConfig.getTrackers().getValue("legacy").autoLearnDrift)
+	}
+
+	@Test
+	fun `folded nonfinite paused and timed out observations are rejected`() {
+		val tracker = createImuTracker(name = "AdaptiveBounds")
+		val resets = tracker.resetsHandler
+		val smallYaw = Angle.ofDeg(1f).toRad()
+
+		assertFalse(resets.learnDriftObservation(Angle.ofDeg(180f).toRad(), 30_000L, 1f))
+		assertFalse(resets.learnDriftObservation(Float.MAX_VALUE, 60_000L, 1f))
+		assertFalse(resets.learnDriftObservation(smallYaw, 60_000L, Float.NaN))
+		tracker.config.autoLearnDrift = false
+		assertFalse(resets.learnDriftObservation(smallYaw, 60_000L, 1f))
+		tracker.config.autoLearnDrift = true
+		tracker.config.adaptiveDriftLearningPaused = true
+		assertFalse(resets.learnDriftObservation(smallYaw, 60_000L, 1f))
+		tracker.config.adaptiveDriftLearningPaused = false
+		tracker.status = TrackerStatus.TIMED_OUT
+		assertFalse(resets.learnDriftObservation(smallYaw, 60_000L, 1f))
+		assertEquals(0, tracker.config.totalDriftObservations)
+	}
+
+	@Test
+	fun `invalid saved and rollback models cannot poison corrections`() {
+		val tracker = createImuTracker(name = "InvalidDriftProfile")
+		val config = tracker.config
+		val resets = tracker.resetsHandler
+		config.learnedDriftRateDegPerMin = Float.NaN
+		config.totalDriftObservations = 5
+		resets.readAdaptiveProfile(config)
+		assertEquals(0f, config.learnedDriftRateDegPerMin)
+		assertEquals(0, config.totalDriftObservations)
+		assertEquals(0f, resets.adaptiveYawCorrectionDegrees)
+
+		config.hasPreviousAdaptiveDriftModel = true
+		config.previousLearnedDriftRateDegPerMin = Float.POSITIVE_INFINITY
+		assertFalse(resets.restorePreviousAdaptiveDriftModel())
+		resets.resetLearnedDrift()
+		assertFalse(config.hasPreviousAdaptiveDriftModel)
+
+		repeat(200) { resets.setAdaptiveYawCorrectionTarget(Float.MAX_VALUE, 0.1f) }
+		assertEquals(45f, resets.adaptiveYawCorrectionDegrees, 0.01f)
 	}
 
 	@Test
@@ -209,11 +269,11 @@ class AdaptiveTrackerProfileTests {
 	}
 
 	@Test
-	fun `test telemetry logger start and stop`() {
-		val dir = TrackerTelemetryLogger.getTelemetryDirectory()
+	fun `test telemetry logger start and stop`(@TempDir directory: Path) {
+		val dir = TrackerTelemetryLogger.getTelemetryDirectory(directory.toString())
 		assertTrue(dir.exists())
 
-		val file = TrackerTelemetryLogger.startSession()
+		val file = TrackerTelemetryLogger.startSession(dir.path)
 		assertTrue(TrackerTelemetryLogger.isRecording())
 		assertTrue(file != null && file.exists())
 

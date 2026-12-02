@@ -30,6 +30,8 @@ Custom classes under `server/core/src/main/java/dev/slimevr/`, with their settin
 | Tracker telemetry | `tracking/telemetry/TrackerTelemetryLogger.kt` |
 | WebSocket API boundary | `websocketapi/WebsocketAPI.java`: loopback by default, `websocketApiAllowRemote` opt-in |
 
+On first load, existing tracker configs enable adaptive drift learning and record the migration. Later opt-outs are preserved.
+
 ## Protocol
 
 `solarxr-protocol/` is the only protocol source, on the `sj-custom` branch of SJ-SolarXR-Protocol. It adds two commits to upstream: `osc_rate` on SkeletonHeight, and the tracker recovery, adaptive drift and filter health schemas. Gradle and the frontend both build from it.

@@ -22,8 +22,9 @@ import {
 import { useConfig } from '@/hooks/config';
 import { useWebsocketAPI } from '@/hooks/websocket-api';
 import { useLocaleConfig } from '@/i18n/config';
-import { CheckBox } from '@/components/commons/Checkbox';
+import { CheckBox, CheckboxInternal } from '@/components/commons/Checkbox';
 import { Button } from '@/components/commons/Button';
+import { useTrackerTelemetry } from '@/hooks/tracker-telemetry';
 import { useElectron } from '@/hooks/electron';
 import { SteamIcon } from '@/components/commons/icon/SteamIcon';
 import { WrenchIcon } from '@/components/commons/icon/WrenchIcons';
@@ -130,9 +131,6 @@ export type SettingsForm = {
   velocitySettings: {
     sendDerivedVelocity: boolean;
   };
-  telemetry: {
-    recordTelemetry: boolean;
-  };
 };
 
 const defaultValues: SettingsForm = {
@@ -199,7 +197,6 @@ const defaultValues: SettingsForm = {
   stayAligned: defaultStayAlignedSettings,
   hidSettings: { trackersOverHID: false },
   velocitySettings: { sendDerivedVelocity: false },
-  telemetry: { recordTelemetry: false },
 };
 
 /** Full-scale delay of the playback filter types, by server filter id. */
@@ -266,33 +263,17 @@ export function GeneralSettings() {
 
   const {
     trackers: { automaticTrackerToggle },
-    telemetry,
     filtering: { type: filteringType },
     driftCompensation: { enabled: driftEnabled },
     stayAligned: { enabled: stayAlignedEnabled },
   } = watch();
 
-  const openTelemetryFolder = async () => {
-    if (electron.isElectron && electron.api?.openLogsFolder) {
-      try {
-        await electron.api.openLogsFolder();
-      } catch (err) {
-        console.error('Failed to open telemetry logs folder:', err);
-      }
+  const telemetry = useTrackerTelemetry(async (path) => {
+    if (!electron.isElectron || !electron.api.openFile) {
+      throw new Error('Folder opening is available in the desktop app.');
     }
-  };
-
-  useEffect(() => {
-    if (
-      telemetry?.recordTelemetry !== undefined &&
-      typeof window !== 'undefined'
-    ) {
-      localStorage.setItem(
-        'slimevr-telemetry-recording',
-        String(telemetry.recordTelemetry)
-      );
-    }
-  }, [telemetry?.recordTelemetry]);
+    await electron.api.openFile(path);
+  });
 
   // `sections` limits the request to the parts of the form that were edited;
   // anything left out is not sent, so the server keeps its own value.
@@ -595,14 +576,6 @@ export function GeneralSettings() {
         sendDerivedVelocity: source.velocitySettings.sendDerivedVelocity,
       };
     }
-
-    const storedTelemetry =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('slimevr-telemetry-recording') === 'true'
-        : false;
-    formData.telemetry = {
-      recordTelemetry: storedTelemetry,
-    };
 
     return formData;
   };
@@ -1631,7 +1604,7 @@ export function GeneralSettings() {
               <Typography variant="main-title">
                 Session Telemetry & Drift Logging
               </Typography>
-              {telemetry?.recordTelemetry && (
+              {telemetry.recording && (
                 <span className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-status-critical/20 text-status-critical font-medium animate-pulse">
                   <span className="w-2 h-2 rounded-full bg-status-critical" />
                   Recording Active
@@ -1644,42 +1617,46 @@ export function GeneralSettings() {
                 Background Telemetry Export
               </Typography>
               <Typography color="secondary">
-                Continuously logs high-rate IMU orientations, angular
-                velocities, reset intervals, and learned drift metrics to CSV
-                for offline analysis, calibration tuning, or research.
+                Records processed IMU orientation, drift estimates, and filter
+                health to CSV on the tracking server.
               </Typography>
             </div>
 
             <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-background-80 p-4 rounded-lg">
-                <div className="flex flex-col gap-1 max-w-[70%]">
-                  <Typography bold>Record Tracker Telemetry</Typography>
-                  <Typography color="secondary">
-                    When enabled, logs per-tracker IMU rotation, drift duration,
-                    and learning rates to logs/telemetry/.
-                  </Typography>
-                </div>
-                <CheckBox
+              <div className="flex flex-col gap-1 bg-background-80 px-4 py-2 rounded-lg">
+                <CheckboxInternal
                   variant="toggle"
-                  outlined
-                  control={control}
-                  name="telemetry.recordTelemetry"
-                  label=""
+                  name="recordTrackerTelemetry"
+                  label="Record Tracker Telemetry"
+                  checked={telemetry.recording}
+                  disabled={
+                    !telemetry.available ||
+                    telemetry.pending === 'prepareFolder'
+                  }
+                  loading={telemetry.pending === 'set'}
+                  onChange={(event) =>
+                    telemetry.setRecording(event.currentTarget.checked)
+                  }
                 />
+                {telemetry.error && (
+                  <p role="status" className="text-status-critical text-sm">
+                    {telemetry.error}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 bg-background-80 p-4 rounded-lg">
                 <div className="flex flex-col gap-1">
                   <Typography bold>Session Export Directory</Typography>
                   <Typography color="secondary">
-                    View generated CSV telemetry files and historical drift
-                    session logs.
+                    {telemetry.path || 'Waiting for the server folder path.'}
                   </Typography>
                 </div>
                 <Button
                   variant="secondary"
                   className="flex items-center gap-2 self-start"
-                  onClick={openTelemetryFolder}
+                  onClick={telemetry.openFolder}
+                  disabled={!telemetry.available || telemetry.pending !== null}
                 >
                   <FolderIcon />
                   Open Telemetry Folder

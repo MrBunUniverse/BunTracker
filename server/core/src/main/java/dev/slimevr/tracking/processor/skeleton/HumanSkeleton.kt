@@ -553,7 +553,7 @@ class HumanSkeleton(
 		// Stay Aligned can contribute a transient correction.
 		val server = humanPoseManager.server
 		AdaptiveDriftCompensation.update(
-			server?.allTrackers ?: inputTrackers,
+			inputTrackers,
 			System.nanoTime(),
 			server?.fpsTimer?.timePerFrame ?: 0.01f,
 		)

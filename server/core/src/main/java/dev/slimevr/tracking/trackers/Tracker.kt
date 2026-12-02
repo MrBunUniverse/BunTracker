@@ -126,6 +126,7 @@ class Tracker @JvmOverloads constructor(
 	private var timeAtLastUpdate: Long = monotonicMillis()
 	private var timeAtLastRotationUpdate: Long = timeAtLastUpdate
 	private var timeAtLastRotationTimestampNanos: Long = 0L
+	private var pendingOutageMs = 0L
 	private var timeScheduledSleep: Long = Long.MAX_VALUE
 	private var _rotation = Quaternion.IDENTITY
 	private val pendingSample = AtomicReference<TrackerSample?>(null)
@@ -340,7 +341,7 @@ class Tracker @JvmOverloads constructor(
 		}
 
 		if (usesSleep && status != TrackerStatus.DISCONNECTED) {
-			if (System.currentTimeMillis() > timeScheduledSleep) {
+			if (isPastScheduledSleep()) {
 				status = TrackerStatus.TIMED_OUT
 			}
 			// Want to also use timeout but without following disconnect
@@ -397,18 +398,31 @@ class Tracker @JvmOverloads constructor(
 			newerAcceleration?.let(::applyAccelerationSample)
 			processRotationSample(sample.arrivalTimeNanos)
 		} else {
-			newerAcceleration?.let(::applyAccelerationSample)
+			newerAcceleration?.let { acceleration ->
+				if (applyAccelerationSample(acceleration) && acceleration.resumesConnection &&
+					!(usesSleep && isPastScheduledSleep())
+				) {
+					val arrivalMs = acceleration.arrivalTimeNanos / 1_000_000L
+					// Keep the outage for recovery until a rotation can validate the held pose.
+					if (status == TrackerStatus.TIMED_OUT || status == TrackerStatus.DISCONNECTED) {
+						pendingOutageMs = maxOf(pendingOutageMs, arrivalMs - timeAtLastUpdate)
+					}
+					timeAtLastUpdate = maxOf(timeAtLastUpdate, arrivalMs)
+					resumeAfterTimeout(if (recovery.activeForSkeleton) TrackerStatus.BUSY else TrackerStatus.OK)
+				}
+			}
 		}
 	}
 
-	private fun applyAccelerationSample(sample: TrackerAccelerationSample, allowEqualTimestamp: Boolean = false) {
+	private fun applyAccelerationSample(sample: TrackerAccelerationSample, allowEqualTimestamp: Boolean = false): Boolean {
 		if (sample.arrivalTimeNanos < lastAccelerationCaptureTimeNanos ||
 			(!allowEqualTimestamp && sample.arrivalTimeNanos == lastAccelerationCaptureTimeNanos)
 		) {
-			return
+			return false
 		}
 		_acceleration = sample.acceleration
 		lastAccelerationCaptureTimeNanos = sample.arrivalTimeNanos
+		return true
 	}
 
 	private fun processRotationSample(sampleTimeNanos: Long) {
@@ -430,11 +444,19 @@ class Tracker @JvmOverloads constructor(
 		if (trackRotDirection) {
 			filteringHandler.dataTick(adjustedSample, sampleTimeNanos)
 		}
-		val recovering = recovery.onRotationSample(adjustedSample, silenceMs, now)
+		val outageMs = maxOf(silenceMs, pendingOutageMs)
+		pendingOutageMs = 0L
+		val recovering = recovery.onRotationSample(adjustedSample, outageMs, now)
 		if (recovering) {
 			status = TrackerStatus.BUSY
-		} else if (status == TrackerStatus.TIMED_OUT || status == TrackerStatus.DISCONNECTED) {
-			status = TrackerStatus.OK
+		} else {
+			resumeAfterTimeout()
+		}
+	}
+
+	private fun resumeAfterTimeout(resumedStatus: TrackerStatus = TrackerStatus.OK) {
+		if (status == TrackerStatus.TIMED_OUT || status == TrackerStatus.DISCONNECTED) {
+			status = resumedStatus
 		}
 	}
 
@@ -444,6 +466,8 @@ class Tracker @JvmOverloads constructor(
 	fun heartbeat() {
 		timeAtLastUpdate = monotonicMillis()
 	}
+
+	private fun isPastScheduledSleep(): Boolean = System.currentTimeMillis() > timeScheduledSleep
 
 	private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
 
@@ -583,6 +607,8 @@ class Tracker @JvmOverloads constructor(
 	/** Gets the sensor-space acceleration without reset or mounting corrections. */
 	fun getRawAcceleration(): Vector3 = _acceleration
 
+	internal val latestRotationSampleNanos: Long get() = timeAtLastRotationTimestampNanos
+
 	/**
 	 * Gets the raw (unadjusted) rotation of the tracker.
 	 * If this is an IMU, this will be the raw sensor rotation.
@@ -599,8 +625,8 @@ class Tracker @JvmOverloads constructor(
 	/**
 	 * Sets the raw (unadjusted) acceleration of the tracker.
 	 */
-	fun setAcceleration(vec: Vector3, arrivalTimeNanos: Long = System.nanoTime()) {
-		pendingAcceleration.set(TrackerAccelerationSample(vec, arrivalTimeNanos))
+	fun setAcceleration(vec: Vector3, arrivalTimeNanos: Long = System.nanoTime(), resumesConnection: Boolean = false) {
+		pendingAcceleration.set(TrackerAccelerationSample(vec, arrivalTimeNanos, resumesConnection))
 	}
 
 	/** True only while captured acceleration is recent enough for stability evidence. */

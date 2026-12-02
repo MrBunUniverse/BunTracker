@@ -58,6 +58,20 @@ public class ConfigManager {
 			this.vrConfig = new VRConfig();
 		}
 		this.vrConfig.getDriftCompensation().sanitize();
+
+		boolean migrated = false;
+		for (var tracker : this.vrConfig.getTrackers().values()) {
+			if (tracker.getAdaptiveDriftOptInMigrated()) {
+				continue;
+			}
+			// Older versions persisted false even when the user had not opted out.
+			tracker.setAutoLearnDrift(true);
+			tracker.setAdaptiveDriftOptInMigrated(true);
+			migrated = true;
+		}
+		if (migrated) {
+			saveConfig();
+		}
 	}
 
 	static public void atomicMove(Path from, Path to) throws IOException {
@@ -113,7 +127,7 @@ public class ConfigManager {
 	}
 
 	@ThreadSafe
-	public synchronized void saveConfig() {
+	public synchronized boolean saveConfig() {
 		Path tmpCfgFile = Paths.get(configPath + ".tmp");
 		Path cfgFile = Paths.get(configPath);
 
@@ -138,7 +152,7 @@ public class ConfigManager {
 								+ cfgFile
 								+ "\""
 						);
-					return;
+					return false;
 				}
 
 			}
@@ -146,12 +160,12 @@ public class ConfigManager {
 			if (!cfgFolder.exists() && !cfgFolder.mkdirs()) {
 				LogManager
 					.severe("Unable to create folders for config on path \"" + cfgFile + "\"");
-				return;
+				return false;
 			}
 			om.writeValue(tmpCfgFile.toFile(), this.vrConfig);
 		} catch (IOException e) {
 			LogManager.severe("Unable to write serialized config to \"" + tmpCfgFile + "\"", e);
-			return; // Abort write
+			return false; // Abort write
 		}
 
 		// Overwrite old config
@@ -163,7 +177,9 @@ public class ConfigManager {
 					"Unable to move new config from \"" + tmpCfgFile + "\" to \"" + cfgFile + "\"",
 					e
 				);
+			return false;
 		}
+		return true;
 	}
 
 	public void resetConfig() {

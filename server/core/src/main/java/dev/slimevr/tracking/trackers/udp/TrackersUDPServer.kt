@@ -468,9 +468,9 @@ class TrackersUDPServer(private val port: Int, name: String, private val tracker
 				// sensorOffset is applied correctly since protocol 22
 				// See: https://github.com/SlimeVR/SlimeVR-Tracker-ESP/pull/480
 				if (connection.protocolVersion >= 22) {
-					tracker.setAcceleration(packet.acceleration, arrivalTimeNanos)
+					tracker.setAcceleration(packet.acceleration, arrivalTimeNanos, resumesConnection = true)
 				} else {
-					tracker.setAcceleration(SENSOR_OFFSET_CORRECTION.sandwich(packet.acceleration), arrivalTimeNanos)
+					tracker.setAcceleration(SENSOR_OFFSET_CORRECTION.sandwich(packet.acceleration), arrivalTimeNanos, resumesConnection = true)
 				}
 			}
 

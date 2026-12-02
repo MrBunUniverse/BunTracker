@@ -6,6 +6,7 @@ import dev.slimevr.VRServer
 import dev.slimevr.VRServer.Companion.getNextLocalTrackerId
 import dev.slimevr.VRServer.Companion.instance
 import dev.slimevr.bridge.Bridge
+import dev.slimevr.tracking.telemetry.TelemetryControl
 import dev.slimevr.tracking.trackers.DeviceOrigin
 import dev.slimevr.tracking.trackers.Tracker
 import dev.slimevr.tracking.trackers.TrackerPosition
@@ -28,6 +29,7 @@ class WebSocketVRBridge(
 	private val internalTrackers: MutableList<Tracker> = FastList(computedTrackers.size)
 	private val newHMDData = AtomicBoolean(false)
 	private val mapper = ObjectMapper()
+	private val telemetryControl = TelemetryControl(server.configManager)
 	private val internalHMDTracker = Tracker(
 		null,
 		0,
@@ -130,6 +132,11 @@ class WebSocketVRBridge(
 
 					"action" -> {
 						parseAction(json, conn)
+						return
+					}
+
+					"telemetry" -> {
+						conn.send(telemetryControl.handle(json).toString())
 						return
 					}
 

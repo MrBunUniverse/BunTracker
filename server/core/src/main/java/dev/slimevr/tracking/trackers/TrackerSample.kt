@@ -18,4 +18,5 @@ data class TrackerSample(
 data class TrackerAccelerationSample(
 	val acceleration: Vector3,
 	val arrivalTimeNanos: Long,
+	val resumesConnection: Boolean = false,
 )

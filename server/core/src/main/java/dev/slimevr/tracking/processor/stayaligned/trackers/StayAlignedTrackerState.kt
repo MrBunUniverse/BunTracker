@@ -36,7 +36,7 @@ class StayAlignedTrackerState(
 			val angleDelta = lastDataRotation.angleToR(rawRotation)
 			val instantVel = angleDelta / dt
 			// Exponential moving average using packet time, not server frame time.
-			angularVelocity = angularVelocity * 0.7f + instantVel * 0.3f
+			if (instantVel.isFinite()) angularVelocity = angularVelocity * 0.7f + instantVel * 0.3f
 		}
 		lastDataTimeNanos = timestampNanos
 		lastDataRotation = rawRotation

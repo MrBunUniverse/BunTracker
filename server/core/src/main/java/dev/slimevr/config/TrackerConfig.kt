@@ -28,13 +28,8 @@ class TrackerConfig {
 	// Adaptive Drift Profile & Persistent IMU Memory
 	var learnedDriftRateDegPerMin: Float = 0.0f
 	var totalDriftObservations: Int = 0
-	// Drift auto-learning is switched off until the recorded-data redesign.
-	// Every learning and restore path checks this flag, and the setter also
-	// overrides a saved `true` from older configs.
-	var autoLearnDrift: Boolean = false
-		set(_) {
-			field = false
-		}
+	var autoLearnDrift: Boolean = true
+	var adaptiveDriftOptInMigrated: Boolean = false
 	var imuProfileOverride: String? = null
 	var adaptiveDriftModelVersion: Int = 1
 	var adaptiveDriftConfidence: Float = 0.0f
@@ -51,6 +46,7 @@ class TrackerConfig {
 	constructor(tracker: Tracker) {
 		this.designation = if (tracker.trackerPosition != null) tracker.trackerPosition!!.designation else null
 		this.customName = tracker.customName
+		adaptiveDriftOptInMigrated = true
 		allowDriftCompensation = tracker.isImu() && tracker.imuType?.name?.contains("BNO") != true
 		shouldHaveMagEnabled = tracker.isImu()
 	}
