@@ -95,6 +95,12 @@ class VRCOSCHandler(
 		refreshSettings(false)
 	}
 
+	private fun isChatboxActive(): Boolean = server.configManager.vrConfig.questStandalone.let {
+		it.chatboxEnabled || it.chatboxOnlyMode
+	}
+
+	private fun isOscTransportNeeded(): Boolean = config.enabled || isChatboxActive()
+
 	override fun refreshSettings(refreshRouterSettings: Boolean) {
 		// Sets which trackers are enabled and force head and hands to false
 		for (i in computedTrackers.indices) {
@@ -114,7 +120,7 @@ class VRCOSCHandler(
 		updateOscReceiver(config.portIn, vrsystemTrackersAddresses + oscTrackersAddresses + vrchatInboundAddresses)
 		updateOscSender(config.portOut, config.address)
 
-		if (config.enabled && config.oscqueryEnabled) {
+		if (isOscTransportNeeded() && config.oscqueryEnabled) {
 			if (vrcOscQueryHandler == null) {
 				try {
 					vrcOscQueryHandler = VRCOSCQueryHandler(server, this)
@@ -168,7 +174,7 @@ class VRCOSCHandler(
 	}
 
 	private fun addOSCQuerySenderLocked(oscPortOut: Int, oscIP: String) {
-		if (!config.enabled) {
+		if (!isOscTransportNeeded()) {
 			closeOscQuerySenderLocked()
 			return
 		}
@@ -274,7 +280,7 @@ class VRCOSCHandler(
 	}
 
 	override fun updateOscReceiver(portIn: Int, oscAddresses: Array<String>) {
-		if (!config.enabled) {
+		if (!isOscTransportNeeded()) {
 			closeOscReceiver()
 			return
 		}
@@ -320,7 +326,7 @@ class VRCOSCHandler(
 	}
 
 	private fun updateOscSenderLocked(portOut: Int, ip: String) {
-		if (!config.enabled) {
+		if (!isOscTransportNeeded()) {
 			closeOscSenderLocked()
 			return
 		}
@@ -572,13 +578,15 @@ class VRCOSCHandler(
 	}
 
 	override fun update() {
-		if (!config.enabled) {
+		val isChatboxOnly = server.configManager.vrConfig.questStandalone.chatboxOnlyMode
+		val sendTrackers = config.enabled && !isChatboxOnly
+		if (!sendTrackers && !isChatboxActive()) {
 			return
 		}
 
 		// Gets timer from vrServer
 		if (fpsTimer == null) {
-			fpsTimer = VRServer.instance.fpsTimer
+			fpsTimer = server.fpsTimer
 		}
 		// Update received trackers' offset rotation slerp
 		if (receivingRotationOffset != receivingRotationOffsetGoal) {
@@ -598,11 +606,10 @@ class VRCOSCHandler(
 
 		// Send OSC data
 		if (oscSender != null || oscQuerySender != null) {
-			val isChatboxOnly = server.configManager.vrConfig.questStandalone.chatboxOnlyMode
 			// Create new bundle
 			val bundle = OSCBundle()
 
-			if (!isChatboxOnly) {
+			if (sendTrackers) {
 				for (i in computedTrackers.indices) {
 					if (trackersEnabled[i]) {
 						val vrcId = getVRCOSCTrackersId(computedTrackers[i].trackerPosition)
@@ -744,7 +751,7 @@ class VRCOSCHandler(
 	 * Sends the expected HMD rotation upon reset to align the trackers in VRC
 	 */
 	fun yawAlign(headRot: Quaternion) {
-		if (server.configManager.vrConfig.questStandalone.chatboxOnlyMode) return
+		if (!config.enabled || server.configManager.vrConfig.questStandalone.chatboxOnlyMode) return
 		if (oscSender != null || oscQuerySender != null) {
 			val (_, _, y, _) = headRot.toEulerAngles(EulerOrder.YXZ)
 			oscArgs.clear()
@@ -772,7 +779,11 @@ class VRCOSCHandler(
 	}
 
 	fun sendChatboxMessage(message: String, playSound: Boolean = false) {
-		if (oscSender == null && oscQuerySender == null) return
+		if (oscSender == null && oscQuerySender == null) {
+			if (!isOscTransportNeeded()) return
+			updateOscSender(config.portOut, config.address)
+			if (oscSender == null && oscQuerySender == null) return
+		}
 		val chatArgs = FastList<Any>(3)
 		chatArgs.add(message)
 		chatArgs.add(true) // bDirect = true, immediately updates chatbox bubble
@@ -795,7 +806,7 @@ class VRCOSCHandler(
 	fun sendTrackerRecoveryNotification(tracker: Tracker, recovered: Boolean) {
 		val questConfig = server.configManager.vrConfig.questStandalone
 		val resetConfig = server.configManager.vrConfig.resetsConfig
-		if (!questConfig.chatboxEnabled || !resetConfig.recoveryChatboxNotifications) return
+		if (!questConfig.chatboxEnabled || questConfig.chatboxOnlyMode || !resetConfig.recoveryChatboxNotifications) return
 
 		val now = System.currentTimeMillis()
 		val previous = recoveryNotifications[tracker.id]
@@ -812,6 +823,8 @@ class VRCOSCHandler(
 	}
 
 	fun triggerChatboxUpdate(force: Boolean = true) {
+		val questConfig = server.configManager.vrConfig.questStandalone
+		if (!questConfig.chatboxEnabled || questConfig.chatboxOnlyMode) return
 		val msg = buildBatteryStatusMessage()
 		if (msg.isNotBlank()) {
 			sendChatboxMessage(msg, playSound = false)

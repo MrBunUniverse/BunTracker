@@ -18,7 +18,13 @@ class AutoFullReset(private val server: VRServer) {
 	private var fired = false
 
 	fun tick() {
-		if (fired || !server.configManager.vrConfig.resetsConfig.autoFullReset) return
+		if (
+			fired ||
+			!server.configManager.vrConfig.resetsConfig.autoFullReset ||
+			server.configManager.vrConfig.questStandalone.chatboxOnlyMode
+		) {
+			return
+		}
 
 		val hmd = server.humanPoseManager.skeleton.headTracker
 		val imus = server.allTrackers.filter {

@@ -362,11 +362,21 @@ class RPCSettingsHandler(var rpcHandler: RPCHandler, var api: ProtocolAPI) {
 				if (it.hasOscRate() && it.oscRate() > 0) {
 					api.server.configManager.vrConfig.questStandalone.oscRate = it.oscRate()
 				}
+				var chatboxModeChanged = false
 				if (it.hasChatboxEnabled()) {
+					if (api.server.configManager.vrConfig.questStandalone.chatboxEnabled != it.chatboxEnabled()) {
+						chatboxModeChanged = true
+					}
 					api.server.configManager.vrConfig.questStandalone.chatboxEnabled = it.chatboxEnabled()
 				}
 				if (it.hasChatboxOnly()) {
+					if (api.server.configManager.vrConfig.questStandalone.chatboxOnlyMode != it.chatboxOnly()) {
+						chatboxModeChanged = true
+					}
 					api.server.configManager.vrConfig.questStandalone.chatboxOnlyMode = it.chatboxOnly()
+				}
+				if (chatboxModeChanged) {
+					api.server.vrcOSCHandler.refreshSettings(false)
 				}
 				if (it.hasChatboxTrigger() && it.chatboxTrigger()) {
 					api.server.vrcOSCHandler.triggerChatboxUpdate(force = true)
