@@ -7,7 +7,7 @@ import io.github.axisangles.ktmath.EulerOrder
 import io.github.axisangles.ktmath.Quaternion
 import java.io.BufferedWriter
 import java.io.File
-import java.io.FileWriter
+import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -37,17 +37,17 @@ object TrackerTelemetryLogger {
 		val writer: BufferedWriter,
 		val queue: ArrayBlockingQueue<List<Sample>>,
 		val recording: AtomicBoolean,
+		var lastSampleTime: Long? = null,
 	)
 
 	@Volatile
 	private var currentSession: Session? = null
-	private var lastSampleTime = 0L
 
 	fun isRecording(): Boolean = currentSession?.recording?.get() == true
 
 	fun getTelemetryDirectory(path: String = "logs/telemetry"): File {
-		val dir = File(path)
-		if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory) {
+		val dir = File(path).absoluteFile.normalize()
+		if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
 			throw IllegalStateException("Unable to create telemetry directory: ${dir.absolutePath}")
 		}
 		return dir
@@ -59,21 +59,25 @@ object TrackerTelemetryLogger {
 		return try {
 			val dir = getTelemetryDirectory(path)
 			val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
-			val file = File(dir, "telemetry_$timestamp.csv")
+			val file = Files.createTempFile(dir.toPath(), "telemetry_${timestamp}_", ".csv").toFile()
 			val session = Session(
 				file,
-				BufferedWriter(FileWriter(file, true)),
+				file.bufferedWriter(),
 				ArrayBlockingQueue(QUEUE_CAPACITY),
 				AtomicBoolean(true),
 			)
-			session.writer.write("timestamp_ms,tracker_name,imu_type,yaw_deg,pitch_deg,roll_deg,drift_since_sec,learned_drift_deg_min,adaptive_mode,adaptive_confidence,adaptive_correction_deg,input_rate_hz,packet_jitter_ms,packet_loss,prediction_horizon_ms,effective_latency_ms,filtering_impact_rad\n")
-			session.writer.flush()
-			currentSession = session
-			lastSampleTime = 0L
-			Thread({ writeSession(session) }, "TrackerTelemetryLogger").apply {
-				isDaemon = true
-				start()
+			try {
+				session.writer.write("timestamp_ms,tracker_name,imu_type,yaw_deg,pitch_deg,roll_deg,drift_since_sec,learned_drift_deg_min,adaptive_mode,adaptive_confidence,adaptive_correction_deg,input_rate_hz,packet_jitter_ms,packet_loss,prediction_horizon_ms,effective_latency_ms,filtering_impact_rad\n")
+				session.writer.flush()
+				Thread({ writeSession(session) }, "TrackerTelemetryLogger").apply {
+					isDaemon = true
+					start()
+				}
+			} catch (e: Exception) {
+				session.writer.close()
+				throw e
 			}
+			currentSession = session
 			LogManager.info("[TelemetryLogger] Started recording tracker telemetry to ${file.absolutePath}")
 			file
 		} catch (e: Exception) {
@@ -85,18 +89,20 @@ object TrackerTelemetryLogger {
 	@Synchronized
 	fun stopSession(): File? {
 		val session = currentSession ?: return null
-		if (!session.recording.compareAndSet(true, false)) return session.file
 		currentSession = null
-		LogManager.info("[TelemetryLogger] Stopped recording tracker telemetry.")
+		if (session.recording.getAndSet(false)) {
+			LogManager.info("[TelemetryLogger] Stopped recording tracker telemetry.")
+		}
 		return session.file
 	}
 
 	fun logTick(trackers: List<Tracker>, sampleIntervalMs: Long = 100L) {
 		val session = currentSession ?: return
 		if (!session.recording.get()) return
+		val monotonicMs = System.nanoTime() / 1_000_000L
+		if (session.lastSampleTime?.let { monotonicMs - it < sampleIntervalMs } == true) return
+		session.lastSampleTime = monotonicMs
 		val now = System.currentTimeMillis()
-		if (sampleIntervalMs > 0L && now - lastSampleTime < sampleIntervalMs) return
-		lastSampleTime = now
 
 		val samples = trackers.asSequence()
 			.filter { it.isImu() }
@@ -160,6 +166,7 @@ object TrackerTelemetryLogger {
 		} catch (e: Exception) {
 			LogManager.warning("[TelemetryLogger] Error writing telemetry: ${e.message}")
 		} finally {
+			session.recording.set(false)
 			try {
 				session.writer.close()
 			} catch (e: Exception) {

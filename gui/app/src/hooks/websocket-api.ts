@@ -15,6 +15,17 @@ import { Builder, ByteBuffer } from 'flatbuffers';
 import { useInterval, useTimeout } from './timeout';
 import { log } from '@/utils/logging';
 
+export type TelemetryRequest =
+  | { action: 'status' | 'prepareFolder' }
+  | { action: 'set'; enabled: boolean };
+
+export type TelemetryReply = {
+  action: 'status' | 'set' | 'prepareFolder';
+  recording: boolean;
+  path: string;
+  error?: string;
+};
+
 export interface WebSocketApi {
   isConnected: boolean;
   isFirstConnection: boolean;
@@ -22,6 +33,8 @@ export interface WebSocketApi {
   reconnect: () => void;
   useRPCPacket: <T>(type: RpcMessage, callback: (packet: T) => void) => void;
   useDataFeedPacket: <T>(type: DataFeedMessage, callback: (packet: T) => void) => void;
+  useTelemetryReply: (callback: (reply: TelemetryReply) => void) => void;
+  sendTelemetryRequest: (request: TelemetryRequest) => void;
   sendRPCPacket: (type: RpcMessage, data: RPCPacketType) => void;
   sendDataFeedPacket: (type: DataFeedMessage, data: DataFeedPacketType) => void;
   usePubSubPacket: <T>(type: PubSubUnion, callback: (packet: T) => void) => void;
@@ -57,6 +70,7 @@ export function useProvideWebsocketApi(): WebSocketApi {
   const webSocketRef = useRef<WebSocket | null>(null);
   const rpclistenerRef = useRef<EventTarget>(new EventTarget());
   const pubsublistenerRef = useRef<EventTarget>(new EventTarget());
+  const telemetryListenerRef = useRef<EventTarget>(new EventTarget());
   const datafeedlistenerRef = useRef<EventTarget>(new EventTarget());
   const [isFirstConnection, setFirstConnection] = useState(true);
   const [timedOut, setTimedOut] = useState(false);
@@ -85,6 +99,25 @@ export function useProvideWebsocketApi(): WebSocketApi {
   };
 
   const onMessage = (event: MessageEvent) => {
+    if (typeof event.data === 'string') {
+      try {
+        const reply = JSON.parse(event.data);
+        if (
+          reply?.type === 'telemetry' &&
+          ['status', 'set', 'prepareFolder'].includes(reply.action) &&
+          typeof reply.recording === 'boolean' &&
+          typeof reply.path === 'string' &&
+          (reply.error === undefined || typeof reply.error === 'string')
+        ) {
+          telemetryListenerRef.current.dispatchEvent(
+            new CustomEvent('telemetry', { detail: reply })
+          );
+        }
+      } catch {
+        // Other clients can use text messages on the same socket.
+      }
+      return;
+    }
     if (!(event.data instanceof ArrayBuffer)) return;
     const fbb = new ByteBuffer(new Uint8Array(event.data));
 
@@ -206,6 +239,12 @@ export function useProvideWebsocketApi(): WebSocketApi {
     };
   }, []);
 
+  const sendTelemetryRequest = useRef((request: TelemetryRequest) => {
+    if (webSocketRef.current?.readyState === WebSocket.OPEN) {
+      webSocketRef.current.send(JSON.stringify({ type: 'telemetry', ...request }));
+    }
+  }).current;
+
   return {
     isConnected,
     isFirstConnection,
@@ -217,6 +256,9 @@ export function useProvideWebsocketApi(): WebSocketApi {
       usePacketListener(rpclistenerRef.current, RpcMessage[type], callback),
     usePubSubPacket: <T>(type: PubSubUnion, callback: (packet: T) => void) =>
       usePacketListener(pubsublistenerRef.current, PubSubUnion[type], callback),
+    useTelemetryReply: (callback) =>
+      usePacketListener(telemetryListenerRef.current, 'telemetry', callback),
+    sendTelemetryRequest,
     sendRPCPacket,
     sendDataFeedPacket,
     sendPubSubPacket,
