@@ -28,14 +28,21 @@ const checkUserCanUpdate = async (uuid: string, url: string, fwVersion: string) 
     deployDataJson = JSON.parse(
       (await cacheWrap(
         `firmware-${fwVersion}-deploy`,
-        async () =>
-          JSON.stringify(
-            await window.electronAPI.ghGet({ type: 'asset', url }).catch(() => null)
-          ),
+        async () => {
+          const data = await window.electronAPI.ghGet({ type: 'asset', url });
+          if (!data) {
+            throw new Error(`Empty deploy metadata for ${fwVersion}`);
+          }
+          return JSON.stringify(data);
+        },
         60 * 60 * 1000
       )) || 'null'
     );
-  } catch {
+  } catch (err) {
+    console.error(
+      `[firmware-update] Failed to fetch deploy metadata for ${fwVersion}:`,
+      err
+    );
     return false;
   }
   if (
@@ -78,14 +85,18 @@ export async function fetchCurrentFirmwareRelease(
     releases = JSON.parse(
       (await cacheWrap(
         'firmware-releases',
-        async () =>
-          JSON.stringify(
-            await window.electronAPI.ghGet({ type: 'fw-releases' }).catch(() => null)
-          ),
+        async () => {
+          const data = await window.electronAPI.ghGet({ type: 'fw-releases' });
+          if (!data) {
+            throw new Error('Empty firmware releases response');
+          }
+          return JSON.stringify(data);
+        },
         60 * 60 * 1000
       )) || 'null'
     );
-  } catch {
+  } catch (err) {
+    console.error('[firmware-update] Failed to fetch firmware releases:', err);
     return null;
   }
   if (!Array.isArray(releases)) return null;

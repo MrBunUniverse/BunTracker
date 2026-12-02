@@ -18,6 +18,7 @@ use tauri_plugin_opener::OpenerExt;
 const SHIM: &str = include_str!("../shim/electron-shim.js");
 
 mod bridge_python;
+mod github;
 mod migration;
 mod server_process;
 mod streamcast;
@@ -283,31 +284,67 @@ fn probe_bridge_stats(addr: std::net::SocketAddr, timeout: std::time::Duration) 
     status_line.starts_with("HTTP/") && status_line.contains(" 200")
 }
 
-fn wait_for_bridge_ready(
-    child: &mut std::process::Child,
+fn wait_for_bridge_ready_with<FExit, FProbe, FSleep>(
     addr: std::net::SocketAddr,
     timeout: std::time::Duration,
-) -> Result<(), String> {
-    use std::time::{Duration, Instant};
-
-    const POLL: Duration = Duration::from_millis(100);
-    const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
+    poll: std::time::Duration,
+    mut check_exited: FExit,
+    mut probe: FProbe,
+    mut sleep: FSleep,
+) -> Result<(), String>
+where
+    FExit: FnMut() -> Option<String>,
+    FProbe: FnMut() -> bool,
+    FSleep: FnMut(std::time::Duration),
+{
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = check_exited() {
             return Err(format!(
                 "Dongle bridge exited before becoming ready ({status}). Check bridge.log."
             ));
         }
-        if probe_bridge_stats(addr, PROBE_TIMEOUT) {
+        if probe() {
+            // Confirm the newly spawned child is still alive after one more poll interval,
+            // so a pre-existing listener on the stats port can't mask a child that died on bind.
+            if let Some(status) = check_exited() {
+                return Err(format!(
+                    "Dongle bridge exited before becoming ready ({status}). Check bridge.log."
+                ));
+            }
+            sleep(poll);
+            if let Some(status) = check_exited() {
+                return Err(format!(
+                    "Dongle bridge exited before becoming ready ({status}). Check bridge.log."
+                ));
+            }
             return Ok(());
         }
-        std::thread::sleep(POLL);
+        sleep(poll);
     }
     Err(format!(
         "Dongle bridge did not respond on http://{addr} within {}s. Check bridge.log.",
         timeout.as_secs()
     ))
+}
+
+fn wait_for_bridge_ready(
+    child: &mut std::process::Child,
+    addr: std::net::SocketAddr,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    use std::time::Duration;
+
+    const POLL: Duration = Duration::from_millis(100);
+    const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
+    wait_for_bridge_ready_with(
+        addr,
+        timeout,
+        POLL,
+        || child.try_wait().ok().flatten().map(|s| s.to_string()),
+        || probe_bridge_stats(addr, PROBE_TIMEOUT),
+        std::thread::sleep,
+    )
 }
 
 fn spawn_dongle_bridge(log: &Path) -> Result<BridgeStart, String> {
@@ -407,7 +444,7 @@ fn stop_pids(pids: &[u32], timeout: std::time::Duration) -> Result<(), String> {
                 .status();
         }
     }
-    let kill_deadline = Instant::now() + Duration::from_millis(500);
+    let kill_deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < kill_deadline {
         if pids.iter().all(|&pid| !pid_alive(pid)) {
             return Ok(());
@@ -589,39 +626,72 @@ fn open_folder(app: AppHandle, kind: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-// Same rule as the Electron OPEN_FILE handler: only paths inside the config or logs folders.
+fn resolve_allowed_open_path(requested: &Path, allowed_roots: &[PathBuf]) -> Result<PathBuf, String> {
+    if requested.as_os_str().is_empty()
+        || requested
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(format!("path not allowed: {}", requested.display()));
+    }
+    let canon_requested =
+        fs::canonicalize(requested).map_err(|_| format!("path not allowed: {}", requested.display()))?;
+    let allowed = allowed_roots.iter().any(|root| {
+        fs::canonicalize(root)
+            .ok()
+            .is_some_and(|canon_root| canon_requested.starts_with(&canon_root))
+    });
+    if !allowed {
+        return Err(format!("path not allowed: {}", requested.display()));
+    }
+    Ok(canon_requested)
+}
+
+// Only paths inside the config, logs, app data, or server telemetry directories.
 #[tauri::command]
 fn open_path(app: AppHandle, path: String) -> Result<(), String> {
-    let requested = PathBuf::from(&path);
-    let has_parent_dir = requested.components().any(|c| matches!(c, Component::ParentDir));
-    let allowed_roots = [folder_for(&app, "config")?, folder_for(&app, "logs")?];
-    let allowed = !has_parent_dir && allowed_roots.iter().any(|root| requested.starts_with(root));
-    if !allowed {
-        return Err(format!("path not allowed: {path}"));
+    let mut allowed_roots = vec![folder_for(&app, "config")?, folder_for(&app, "logs")?];
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        allowed_roots.push(data_dir);
     }
+    if let Ok(root) = server_process::main_checkout() {
+        allowed_roots.push(root.join("logs").join("telemetry"));
+    }
+    let resolved = resolve_allowed_open_path(Path::new(&path), &allowed_roots)?;
     app.opener()
-        .open_path(path, None::<&str>)
+        .open_path(resolved.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
 }
 
 // Explicit allowlist of URLs the GUI is allowed to open in the system browser/handler.
-fn is_allowed_url(url: &str) -> bool {
-    if url.starts_with("steam://")
-        || url == "ms-settings:network"
-        || url == "https://discord.com/users/390812634481688576"
+fn is_allowed_url(raw: &str) -> bool {
+    if github::has_forbidden_url_chars(raw) {
+        return false;
+    }
+    if raw.starts_with("steam://")
+        || raw == "ms-settings:network"
+        || raw == "https://discord.com/users/390812634481688576"
     {
         return true;
     }
-    if let Some(rest) = url.strip_prefix("https://") {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.is_empty() || authority.contains('@') {
-            return false;
-        }
-        return authority == "slimevr.dev"
-            || authority.ends_with(".slimevr.dev")
-            || authority == "github.com";
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "https"
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return false;
     }
-    false
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    host == "slimevr.dev"
+        || host
+            .strip_suffix(".slimevr.dev")
+            .is_some_and(|sub| !sub.is_empty() && !sub.ends_with('.'))
+        || host == "github.com"
 }
 
 #[tauri::command]
@@ -1004,6 +1074,7 @@ fn main() {
             open_folder,
             open_path,
             open_url,
+            github::gh_get,
             i18n_override,
             open_dialog,
             save_dialog,
@@ -1092,20 +1163,49 @@ mod tests {
         assert!(is_allowed_url("https://docs.slimevr.dev"));
         assert!(is_allowed_url("https://docs.slimevr.dev/tools/vrchat-config.html"));
         assert!(is_allowed_url("https://slimevr.dev"));
+        assert!(is_allowed_url("https://DOCS.SLIMEVR.DEV/tools/vrchat-config.html"));
         assert!(is_allowed_url("https://github.com/SlimeVR/SlimeVR-Tracker-ESP/releases"));
         assert!(is_allowed_url("https://github.com"));
         assert!(is_allowed_url("https://discord.com/users/390812634481688576"));
         assert!(is_allowed_url("steam://run/250820"));
         assert!(is_allowed_url("ms-settings:network"));
 
-        // Disallowed URLs and spoofing attempts
+        // Disallowed URLs and spoofing/bypass attempts
         assert!(!is_allowed_url("http://github.com/SlimeVR/SlimeVR-Tracker-ESP"));
         assert!(!is_allowed_url("http://docs.slimevr.dev"));
         assert!(!is_allowed_url("https://evilgithub.com/foo"));
         assert!(!is_allowed_url("https://sub.github.com/foo"));
         assert!(!is_allowed_url("https://evilslimevr.dev/foo"));
+        assert!(!is_allowed_url("https://.slimevr.dev/foo"));
+        assert!(!is_allowed_url("https://foo..slimevr.dev/foo"));
+        // Backslash and \@ bypasses
+        assert!(!is_allowed_url(r"https://evil.com\.slimevr.dev/"));
+        assert!(!is_allowed_url(r"https://evil.com\@slimevr.dev/"));
+        assert!(!is_allowed_url(r"https://evil.com\@github.com/"));
+        assert!(!is_allowed_url(r"https://EVIL.COM\.SLIMEVR.DEV/"));
+        // Encoded host separators
+        assert!(!is_allowed_url("https://evil.com%2f.slimevr.dev/"));
+        assert!(!is_allowed_url("https://evil.com%5c.slimevr.dev/"));
+        // Uppercase disallowed host
+        assert!(!is_allowed_url("HTTPS://EVIL.COM/foo"));
+        // Trailing dot
+        assert!(!is_allowed_url("https://slimevr.dev./"));
+        assert!(!is_allowed_url("https://docs.slimevr.dev./foo"));
+        assert!(!is_allowed_url("https://github.com./SlimeVR"));
+        // Explicit non-default ports
+        assert!(!is_allowed_url("https://slimevr.dev:8443/"));
+        assert!(!is_allowed_url("https://docs.slimevr.dev:8080/"));
+        assert!(!is_allowed_url("https://github.com:8443/SlimeVR"));
+        // Userinfo
         assert!(!is_allowed_url("https://evil.com@github.com/foo"));
         assert!(!is_allowed_url("https://evil.com@slimevr.dev/foo"));
+        assert!(!is_allowed_url("https://user:pass@github.com/foo"));
+        assert!(!is_allowed_url("https://:pass@docs.slimevr.dev/foo"));
+        // Whitespace and control characters
+        assert!(!is_allowed_url("https://slimevr.dev/ foo"));
+        assert!(!is_allowed_url("https://slimevr.dev/\n"));
+        assert!(!is_allowed_url("steam://run/250820\r\n"));
+        // Other schemes and hosts
         assert!(!is_allowed_url("https://console.groq.com/keys"));
         assert!(!is_allowed_url("https://discord.com/users/000000"));
         assert!(!is_allowed_url("javascript:alert(1)"));
@@ -1113,7 +1213,122 @@ mod tests {
     }
 
     #[test]
+    fn wait_for_bridge_ready_rejects_child_that_exits_after_probe() {
+        let addr: std::net::SocketAddr = ([127, 0, 0, 1], 6970).into();
+
+        // Case 1: another process holds port 6970 so probe returns 200 immediately,
+        // while our new child exits during the confirmation poll interval.
+        let mut checks = 0;
+        let err = wait_for_bridge_ready_with(
+            addr,
+            Duration::from_secs(1),
+            Duration::from_millis(1),
+            || {
+                checks += 1;
+                if checks >= 3 {
+                    Some("exit status: 1".into())
+                } else {
+                    None
+                }
+            },
+            || true,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("exited before becoming ready"), "{err}");
+
+        // Case 2: probe succeeds and child exited immediately after probe.
+        let mut checks = 0;
+        let err = wait_for_bridge_ready_with(
+            addr,
+            Duration::from_secs(1),
+            Duration::from_millis(1),
+            || {
+                checks += 1;
+                if checks == 2 {
+                    Some("exit status: 1".into())
+                } else {
+                    None
+                }
+            },
+            || true,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("exited before becoming ready"), "{err}");
+
+        // Case 3: probe becomes ready on second attempt and child stays alive through confirmation poll.
+        let mut probes = 0;
+        let mut sleeps = 0;
+        let ok = wait_for_bridge_ready_with(
+            addr,
+            Duration::from_secs(1),
+            Duration::from_millis(1),
+            || None,
+            || {
+                probes += 1;
+                probes >= 2
+            },
+            |_| sleeps += 1,
+        );
+        assert!(ok.is_ok());
+        assert_eq!(probes, 2);
+        assert_eq!(sleeps, 2);
+    }
+
+    #[test]
+    fn resolve_allowed_open_path_allows_telemetry_and_blocks_escapes() {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!("slimevr-open-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let telemetry_dir = base.join("checkout/logs/telemetry");
+        let app_data_dir = base.join("app-data");
+        let outside_dir = base.join("outside");
+        fs::create_dir_all(&telemetry_dir).unwrap();
+        fs::create_dir_all(&app_data_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        let csv = telemetry_dir.join("telemetry_1.csv");
+        fs::write(&csv, "ts,val\n").unwrap();
+        let data_file = app_data_dir.join("notes.txt");
+        fs::write(&data_file, "ok\n").unwrap();
+        let outside_file = outside_dir.join("secret.txt");
+        fs::write(&outside_file, "nope\n").unwrap();
+        let escape_link = telemetry_dir.join("escape-link");
+        symlink(&outside_dir, &escape_link).unwrap();
+
+        let allowed_roots = vec![telemetry_dir.clone(), app_data_dir.clone()];
+
+        // Allowed: telemetry dir itself, file inside it, and app data dir.
+        assert_eq!(
+            resolve_allowed_open_path(&telemetry_dir, &allowed_roots).unwrap(),
+            fs::canonicalize(&telemetry_dir).unwrap()
+        );
+        assert_eq!(
+            resolve_allowed_open_path(&csv, &allowed_roots).unwrap(),
+            fs::canonicalize(&csv).unwrap()
+        );
+        assert_eq!(
+            resolve_allowed_open_path(&data_file, &allowed_roots).unwrap(),
+            fs::canonicalize(&data_file).unwrap()
+        );
+
+        // Rejected: parent dir traversal, symlink outside, sibling/parent dirs, arbitrary dirs.
+        assert!(resolve_allowed_open_path(&telemetry_dir.join(".."), &allowed_roots).is_err());
+        assert!(resolve_allowed_open_path(&telemetry_dir.join("../telemetry"), &allowed_roots).is_err());
+        assert!(resolve_allowed_open_path(&escape_link, &allowed_roots).is_err());
+        assert!(resolve_allowed_open_path(&escape_link.join("secret.txt"), &allowed_roots).is_err());
+        assert!(resolve_allowed_open_path(&base.join("checkout/logs"), &allowed_roots).is_err());
+        assert!(resolve_allowed_open_path(&outside_file, &allowed_roots).is_err());
+
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn stop_pids_terminates_and_falls_back_to_kill() {
+        use std::io::{BufRead, BufReader};
+
         assert!(stop_pids(&[], Duration::from_millis(100)).is_ok());
 
         // Normal SIGTERM exit.
@@ -1131,15 +1346,19 @@ mod tests {
         let _ = child.wait();
 
         // Process ignoring SIGTERM must be cleaned up by SIGKILL fallback.
+        // Synchronize via stdout instead of a fixed sleep so `trap '' TERM` is guaranteed active.
         let mut stubborn = Command::new("/bin/sh")
-            .args(["-c", "trap '' TERM; exec /bin/sleep 30"])
+            .args(["-c", "trap '' TERM; echo ready; exec /bin/sleep 30"])
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let stubborn_pid = stubborn.id();
-        std::thread::sleep(Duration::from_millis(80));
+        let stdout = stubborn.stdout.take().unwrap();
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "ready");
         assert!(pid_alive(stubborn_pid));
         assert!(stop_pids(&[stubborn_pid], Duration::from_millis(200)).is_ok());
         assert!(!pid_alive(stubborn_pid));

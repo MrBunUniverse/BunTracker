@@ -243,7 +243,6 @@ pub fn migrate_legacy_dirs(app: &AppHandle) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::thread::sleep;
     use std::time::Duration;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -336,7 +335,14 @@ mod tests {
         fs::write(old_dir.join("sub/legacy-only.txt"), "from-legacy").unwrap();
 
         // Simulate startup having created `new_dir` with a newer file before migration succeeded.
-        sleep(Duration::from_millis(20));
+        // Set the legacy file's mtime explicitly in the past instead of sleeping on clock granularity.
+        let older = std::time::SystemTime::now() - Duration::from_secs(10);
+        fs::File::options()
+            .write(true)
+            .open(old_dir.join("settings.json"))
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
         fs::create_dir_all(&new_dir).unwrap();
         fs::write(new_dir.join("settings.json"), r#"{"theme":"newer"}"#).unwrap();
 
