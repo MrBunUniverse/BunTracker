@@ -4,6 +4,15 @@ This project is in early development. Versions below 1.0 can change anything wit
 
 Version numbers follow `0.MINOR.PATCH`. A minor version adds features or changes behavior. A patch version only fixes things.
 
+## 0.5.2 (unreleased)
+
+Desktop only, and a slimmer build.
+
+- Removed: the Android server module and its build settings, icons and verify step. Quest and ADB features and owoTrack phone tracker support are unchanged.
+- Changed: the 3D skeleton and IMU views load their rendering code only when shown, and Three.js is in its own cached file. The main script is 22% smaller (2.87 MB to 2.24 MB).
+- Changed: the server jar ships only macOS native libraries (serial, USB HID, JNA, console), 24.0 MB to 20.7 MB.
+- Removed: six unused ESLint packages and duplicate .woff font files (.woff2 kept).
+
 ## 0.5.1 (unreleased)
 
 Fixes, drift learning updates, and removal of voice dictation.
