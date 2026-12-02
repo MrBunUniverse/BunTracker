@@ -83,6 +83,34 @@ tasks.shadowJar {
 	append("META-INF/LICENSE")
 	append("META-INF/LICENSE.txt")
 	append("META-INF/LICENSE.md")
+	// Exclude non-macOS native libraries (this fork targets macOS desktop only).
+	// Keeps darwin-aarch64/darwin-x86-64 (hid4java, JNA), OSX/* (jSerialComm), and Mac/* (jansi).
+	exclude(
+		// hid4java
+		"linux-*/**",
+		"win32-*/**",
+		// JNA
+		"com/sun/jna/aix-*/**",
+		"com/sun/jna/dragonflybsd-*/**",
+		"com/sun/jna/freebsd-*/**",
+		"com/sun/jna/linux-*/**",
+		"com/sun/jna/openbsd-*/**",
+		"com/sun/jna/sunos-*/**",
+		"com/sun/jna/win32-*/**",
+		// jSerialComm
+		"Android/**",
+		"FreeBSD/**",
+		"Linux/**",
+		"OpenBSD/**",
+		"Solaris/**",
+		"Windows/**",
+		// JIntellitype (Windows global hotkeys)
+		"com/melloware/jintellitype/windows/**",
+		// jansi
+		"org/fusesource/jansi/internal/native/FreeBSD/**",
+		"org/fusesource/jansi/internal/native/Linux/**",
+		"org/fusesource/jansi/internal/native/Windows/**",
+	)
 	archiveBaseName.set("slimevr")
 	archiveClassifier.set("")
 	archiveVersion.set("")
