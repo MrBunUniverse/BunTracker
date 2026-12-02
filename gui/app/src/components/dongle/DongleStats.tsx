@@ -134,7 +134,7 @@ export function DonglePill() {
           bar
             ? barTrigger(bar, open)
             : 'h-8 gap-2 rounded-[10px] border border-[var(--material-border-subtle)] px-3 text-ui-xs font-medium',
-          bar === 'vr'
+          bar
             ? ''
             : open
               ? 'bg-accent-background-20/[0.12] text-accent-background-10'
@@ -156,7 +156,11 @@ export function DonglePill() {
             <StatusDot
               tone={snap ? 'ok' : 'idle'}
               label={snap ? `Dongle ${snap.trackers.length}` : 'Dongle'}
-              className="min-w-0 [&>span:last-child]:truncate"
+              className={
+                bar === 'desk'
+                  ? '[&>span:last-child]:hidden xs:[&>span:last-child]:inline'
+                  : 'min-w-0 [&>span:last-child]:truncate'
+              }
             />
           </>
         )}

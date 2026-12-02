@@ -178,14 +178,18 @@ export function QuestDiagnosticsCard() {
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((value) => !value)}
-        title="Quest controls"
+        title={
+          isStickyOnly
+            ? 'Quest controls'
+            : `Quest controls (${floorAnchor.floorOffset >= 0 ? '+' : ''}${(floorAnchor.floorOffset * 100).toFixed(0)}cm · ${floorAnchor.oscRate}Hz)`
+        }
         aria-label="Quest controls"
         className={classNames(
           'flex cursor-pointer select-none items-center',
           bar
             ? barTrigger(bar, open)
             : 'h-8 gap-2 rounded-[10px] border border-[var(--material-border-subtle)] px-3 text-ui-xs font-medium',
-          bar === 'vr'
+          bar
             ? ''
             : open
               ? 'bg-background-10/[0.08] text-background-10'
@@ -197,24 +201,28 @@ export function QuestDiagnosticsCard() {
         ) : (
           <>
             <QuestIcon className="h-4 w-4 shrink-0" />
-            <span className="truncate">Quest controls</span>
             <span
-              className={classNames(
-                'tnum truncate whitespace-nowrap text-ui-2xs text-background-30',
-                bar === 'desk' && 'hidden sm:inline'
-              )}
+              className={
+                bar === 'desk'
+                  ? 'hidden xs:inline whitespace-nowrap'
+                  : 'truncate'
+              }
             >
-              {isStickyOnly ? (
-                'Sticky note only'
-              ) : (
-                <>
-                  {floorAnchor.floorOffset >= 0 ? '+' : ''}
-                  {(floorAnchor.floorOffset * 100).toFixed(0)}cm ·{' '}
-                  {floorAnchor.oscRate}
-                  Hz
-                </>
-              )}
+              {bar === 'desk' ? 'Quest' : 'Quest controls'}
             </span>
+            {!isStickyOnly && (
+              <span
+                className={classNames(
+                  'tnum whitespace-nowrap text-ui-2xs text-background-30',
+                  bar === 'desk' && 'hidden md:inline'
+                )}
+              >
+                {floorAnchor.floorOffset >= 0 ? '+' : ''}
+                {(floorAnchor.floorOffset * 100).toFixed(0)}cm ·{' '}
+                {floorAnchor.oscRate}
+                Hz
+              </span>
+            )}
             <svg
               aria-hidden="true"
               viewBox="0 0 16 16"

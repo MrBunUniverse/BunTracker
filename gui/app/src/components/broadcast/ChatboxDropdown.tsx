@@ -69,6 +69,19 @@ const ZONE_STYLE = {
   cardio: { label: 'Cardio', className: 'text-status-critical' },
 } as const;
 
+function broadcastModeBadge(
+  mode: 'full_body' | 'full_body_sticky' | 'sticky_only'
+): string {
+  switch (mode) {
+    case 'full_body':
+      return 'Full body';
+    case 'full_body_sticky':
+      return 'Full body + Sticky';
+    case 'sticky_only':
+      return 'Sticky only';
+  }
+}
+
 /** The big number with a heart beating at that rate, and the last five minutes as a line. */
 function HeartReadout({
   bpm,
@@ -665,8 +678,18 @@ export function ChatboxDropdown({
         onClick={() => (isOpen ? closePanel() : openPanel())}
         aria-expanded={isOpen}
         aria-haspopup="dialog"
-        aria-label={collapsed && !isTop ? 'Broadcast' : undefined}
-        title="VRChat Broadcast & Telemetry HUD"
+        aria-label={
+          isTop
+            ? `Broadcast: ${broadcastModeBadge(broadcastMode)}`
+            : collapsed
+              ? 'Broadcast'
+              : undefined
+        }
+        title={
+          isTop
+            ? `Broadcast — ${broadcastModeBadge(broadcastMode)}`
+            : 'VRChat Broadcast & Telemetry HUD'
+        }
         className={classNames(
           'relative flex items-center tracking-tight cursor-pointer select-none',
           !bar && 'rounded-[10px] text-ui-xs font-medium',
@@ -678,7 +701,7 @@ export function ChatboxDropdown({
                 'h-9 w-full gap-3',
                 collapsed ? 'justify-center px-0' : 'px-3'
               ),
-          isTop && bar === 'vr'
+          isTop && bar
             ? ''
             : isOpen
               ? 'bg-accent-background-20/[0.12] text-accent-background-10'
@@ -709,6 +732,56 @@ export function ChatboxDropdown({
             label="Broadcast"
             tone={isStickyOnly ? 'warn' : isBroadcastingActive ? 'ok' : 'idle'}
           />
+        ) : isTop && bar === 'desk' ? (
+          <>
+            <svg
+              className="h-4 w-4 shrink-0 opacity-90 stroke-[2.2]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span className="hidden xs:inline whitespace-nowrap">
+              Broadcast
+            </span>
+            <span
+              className={classNames(
+                'hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-ui-2xs font-medium leading-none whitespace-nowrap',
+                isStickyOnly
+                  ? 'border-accent-background-20/40 bg-accent-background-20/[0.14] text-accent-background-10'
+                  : isChatboxActive
+                    ? 'border-status-success/40 bg-status-success/[0.12] text-status-success'
+                    : 'border-[var(--material-border-subtle)] bg-background-10/[0.06] text-background-20'
+              )}
+              title={
+                isStickyOnly
+                  ? `Sticky only — ${STICKY_ONLY_HINT}`
+                  : broadcastModeBadge(broadcastMode)
+              }
+            >
+              {isBroadcastingActive && !isStickyOnly && (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-success"
+                />
+              )}
+              {broadcastModeBadge(broadcastMode)}
+            </span>
+            {(isStickyOnly || isBroadcastingActive) && (
+              <span
+                aria-hidden="true"
+                className={classNames(
+                  'h-2 w-2 shrink-0 rounded-full sm:hidden',
+                  isStickyOnly ? 'bg-status-warning' : 'bg-status-success'
+                )}
+              />
+            )}
+          </>
         ) : (
           <>
             <svg
