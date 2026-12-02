@@ -70,6 +70,26 @@ class TrackerSampleStabilityTests {
 		assertFalse(estimator.evaluate(zeroTracker, emptyList(), arrival + 1L).stable)
 	}
 
+	@Test
+	fun `UDP rotation or standalone acceleration resumes timed out tracker on the server tick`() {
+		val tracker = makeTracker()
+		tracker.status = TrackerStatus.TIMED_OUT
+		tracker.ingestSample(Quaternion.IDENTITY)
+		tracker.tick(0.001f)
+		assertEquals(TrackerStatus.OK, tracker.status)
+
+		tracker.status = TrackerStatus.TIMED_OUT
+		tracker.setAcceleration(Vector3(0f, 9.8f, 0f), resumesConnection = true)
+		assertEquals(TrackerStatus.TIMED_OUT, tracker.status)
+		tracker.tick(0.001f)
+		assertEquals(TrackerStatus.OK, tracker.status)
+
+		tracker.status = TrackerStatus.BUSY
+		tracker.setAcceleration(Vector3(0f, 9.8f, 0f), resumesConnection = true)
+		tracker.tick(0.001f)
+		assertEquals(TrackerStatus.BUSY, tracker.status)
+	}
+
 	private fun makeTracker() = Tracker(
 		device = null,
 		id = 1,

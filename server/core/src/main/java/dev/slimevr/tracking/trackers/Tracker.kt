@@ -397,18 +397,25 @@ class Tracker @JvmOverloads constructor(
 			newerAcceleration?.let(::applyAccelerationSample)
 			processRotationSample(sample.arrivalTimeNanos)
 		} else {
-			newerAcceleration?.let(::applyAccelerationSample)
+			newerAcceleration?.let { acceleration ->
+				if (applyAccelerationSample(acceleration) && acceleration.resumesConnection) {
+					timeAtLastUpdate = maxOf(timeAtLastUpdate, acceleration.arrivalTimeNanos / 1_000_000L)
+					// Acceleration proves liveness, but only rotation can validate the held pose.
+					resumeAfterTimeout(if (recovery.activeForSkeleton) TrackerStatus.BUSY else TrackerStatus.OK)
+				}
+			}
 		}
 	}
 
-	private fun applyAccelerationSample(sample: TrackerAccelerationSample, allowEqualTimestamp: Boolean = false) {
+	private fun applyAccelerationSample(sample: TrackerAccelerationSample, allowEqualTimestamp: Boolean = false): Boolean {
 		if (sample.arrivalTimeNanos < lastAccelerationCaptureTimeNanos ||
 			(!allowEqualTimestamp && sample.arrivalTimeNanos == lastAccelerationCaptureTimeNanos)
 		) {
-			return
+			return false
 		}
 		_acceleration = sample.acceleration
 		lastAccelerationCaptureTimeNanos = sample.arrivalTimeNanos
+		return true
 	}
 
 	private fun processRotationSample(sampleTimeNanos: Long) {
@@ -433,8 +440,14 @@ class Tracker @JvmOverloads constructor(
 		val recovering = recovery.onRotationSample(adjustedSample, silenceMs, now)
 		if (recovering) {
 			status = TrackerStatus.BUSY
-		} else if (status == TrackerStatus.TIMED_OUT || status == TrackerStatus.DISCONNECTED) {
-			status = TrackerStatus.OK
+		} else {
+			resumeAfterTimeout()
+		}
+	}
+
+	private fun resumeAfterTimeout(resumedStatus: TrackerStatus = TrackerStatus.OK) {
+		if (status == TrackerStatus.TIMED_OUT || status == TrackerStatus.DISCONNECTED) {
+			status = resumedStatus
 		}
 	}
 
@@ -599,8 +612,8 @@ class Tracker @JvmOverloads constructor(
 	/**
 	 * Sets the raw (unadjusted) acceleration of the tracker.
 	 */
-	fun setAcceleration(vec: Vector3, arrivalTimeNanos: Long = System.nanoTime()) {
-		pendingAcceleration.set(TrackerAccelerationSample(vec, arrivalTimeNanos))
+	fun setAcceleration(vec: Vector3, arrivalTimeNanos: Long = System.nanoTime(), resumesConnection: Boolean = false) {
+		pendingAcceleration.set(TrackerAccelerationSample(vec, arrivalTimeNanos, resumesConnection))
 	}
 
 	/** True only while captured acceleration is recent enough for stability evidence. */
