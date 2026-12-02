@@ -2,6 +2,15 @@
 
 Kotlin tracking server, Tauri/React GUI (Bun Tracker), Quest integration, and the SolarXR protocol.
 
+## Orchestration
+
+Role, model chain, effort, and the active mode live in `~/.claude/CLAUDE.md`; this project does not override them. Project examples and brief rules, where present: `.claude/rules/model-routing.md` (untracked, optional).
+
+- **Modes:** NORMAL is currently active; the global `Active mode` switch controls which mode is selected. MEDIUM is this project's label for the global NORMAL column. It is a mapping only, not a second switch. Use the column that matches the active mode.
+- **Project orchestration (user-requested):** when the user asks for orchestration on a task, the main thread plans, delegates implementation and verification (T3 `delegate_task` when applicable), reviews each delegate's diff and evidence, and reports. Delegates implement and verify. The main thread is limited to planning, read-only checks, review, and reporting.
+- **Inherited orchestration (provider switch):** when the user switches an Opus-orchestrated thread to GPT-6.2 Sol or Astra, the new orchestrator follows the same global rules and continues from the earlier thread state.
+- **Standalone Codex or delegated child:** a thread or child with no orchestration assignment does its own assigned work and starts no subagents unless its task says so.
+
 ## Priorities
 
 1. Follow the current request and preserve its scope.
