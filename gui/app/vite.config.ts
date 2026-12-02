@@ -55,6 +55,16 @@ export default defineConfig(({ command }) => {
         include: [/solarxr-protocol/, /node_modules/],
       },
 
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('/node_modules/three/')) {
+              return 'three';
+            }
+          },
+        },
+      },
+
       sourcemap: false,
     },
     optimizeDeps: {
