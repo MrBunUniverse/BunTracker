@@ -12,6 +12,9 @@ Desktop only, and a slimmer build.
 - Changed: the 3D skeleton and IMU views load their rendering code only when shown, and Three.js is in its own cached file. The main script is 22% smaller (2.87 MB to 2.24 MB).
 - Changed: the server jar ships only macOS native libraries (serial, USB HID, JNA, console), 24.0 MB to 20.7 MB.
 - Removed: six unused ESLint packages and duplicate .woff font files (.woff2 kept).
+- Added: one Broadcast switch with three modes: Full body, Full body + Sticky note, and Sticky note only. It is in the Broadcast menu, the Quest card and VRChat OSC settings.
+- Added: Sticky note only sends no tracker data to VRChat, so VRChat's own sit, stand and lie poses work. Tracker-only controls, resets, recovery notices and battery lines are switched off in that mode.
+- Fixed: the sticky note and music were silently dropped when VRChat OSC trackers was switched off. The chatbox now sends on its own, without opening the OSC input port or OSCQuery.
 
 ## 0.5.1 (unreleased)
 
