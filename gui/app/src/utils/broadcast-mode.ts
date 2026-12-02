@@ -19,7 +19,7 @@ export const STICKY_ONLY_HINT =
   "Trackers aren't sent to VRChat. Use VRChat's own sit, stand and lie poses.";
 
 export const STICKY_ONLY_TIMEOUT_NOTE =
-  'VRChat drops stopped OSC trackers after ~10 s; reset your avatar if poses stay frozen.';
+  'If the last tracker pose stays frozen after switching, recalibrate in VRChat.';
 
 export function broadcastModeFromFlags(flags: BroadcastModeFlags): BroadcastMode {
   if (flags.chatboxOnlyMode) return 'sticky_only';

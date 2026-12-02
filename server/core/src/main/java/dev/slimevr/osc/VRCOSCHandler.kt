@@ -120,7 +120,7 @@ class VRCOSCHandler(
 		updateOscReceiver(config.portIn, vrsystemTrackersAddresses + oscTrackersAddresses + vrchatInboundAddresses)
 		updateOscSender(config.portOut, config.address)
 
-		if (isOscTransportNeeded() && config.oscqueryEnabled) {
+		if (config.enabled && config.oscqueryEnabled) {
 			if (vrcOscQueryHandler == null) {
 				try {
 					vrcOscQueryHandler = VRCOSCQueryHandler(server, this)
@@ -174,7 +174,7 @@ class VRCOSCHandler(
 	}
 
 	private fun addOSCQuerySenderLocked(oscPortOut: Int, oscIP: String) {
-		if (!isOscTransportNeeded()) {
+		if (!config.enabled) {
 			closeOscQuerySenderLocked()
 			return
 		}
@@ -280,7 +280,7 @@ class VRCOSCHandler(
 	}
 
 	override fun updateOscReceiver(portIn: Int, oscAddresses: Array<String>) {
-		if (!isOscTransportNeeded()) {
+		if (!config.enabled) {
 			closeOscReceiver()
 			return
 		}
@@ -584,6 +584,18 @@ class VRCOSCHandler(
 			return
 		}
 
+		val now = System.currentTimeMillis()
+		if (isChatboxOnly) {
+			if (oscSender != null || oscQuerySender != null) {
+				try {
+					checkAndSendChatboxStatus(now)
+				} catch (e: Exception) {
+					LogManager.warning("[VRCOSCHandler] Error checking chatbox status: $e")
+				}
+			}
+			return
+		}
+
 		// Gets timer from vrServer
 		if (fpsTimer == null) {
 			fpsTimer = server.fpsTimer
@@ -593,7 +605,6 @@ class VRCOSCHandler(
 			receivingRotationOffset = receivingRotationOffset.interpR(receivingRotationOffsetGoal, OFFSET_SLERP_FACTOR * (fpsTimer?.timePerFrame ?: 1f))
 		}
 
-		val now = System.currentTimeMillis()
 		val targetRate = server.configManager.vrConfig.questStandalone.oscRate.coerceIn(20, 120)
 		val minIntervalMs = 1000L / targetRate
 		if (now - timeAtLastSend < minIntervalMs) {
@@ -779,6 +790,7 @@ class VRCOSCHandler(
 	}
 
 	fun sendChatboxMessage(message: String, playSound: Boolean = false) {
+		// Unlocked null check can at worst cause a redundant locked updateOscSender call.
 		if (oscSender == null && oscQuerySender == null) {
 			if (!isOscTransportNeeded()) return
 			updateOscSender(config.portOut, config.address)
