@@ -20,6 +20,7 @@ test('exactly the expected destination is active for each route', () => {
     '/settings/osc/router': ['Settings'],
     '/onboarding/home': ['Setup Wizard'],
     '/onboarding/wifi-creds': ['Setup Wizard'],
+    '/onboarding/body-proportions/manual': ['Body Proportions'],
     '/onboarding/body-proportions/scaled': ['Body Proportions'],
     '/onboarding/body-proportions/auto': ['Body Proportions'],
     '/tracker/1/2': [],
@@ -52,10 +53,19 @@ test('More reads as active exactly when one of its pages is open', () => {
   const moreActive = (pathname: string) =>
     more.some((route) => isNavRouteActive(route, pathname));
   assert.equal(moreActive('/settings/trackers'), true);
+  assert.equal(moreActive('/onboarding/body-proportions/manual'), true);
   assert.equal(moreActive('/onboarding/body-proportions/scaled'), true);
   assert.equal(moreActive('/onboarding/home'), true);
   assert.equal(moreActive('/'), false);
   assert.equal(moreActive('/remote'), false);
+});
+
+test('Body Proportions top-nav opens the manual proportions page standalone', () => {
+  const proportions = NAV_ROUTES.find(
+    (route) => route.labelId === 'navbar-body_proportions'
+  );
+  assert.equal(proportions?.to, '/onboarding/body-proportions/manual');
+  assert.deepEqual(proportions?.state, { alonePage: true });
 });
 
 test('digit shortcuts stay unique', () => {

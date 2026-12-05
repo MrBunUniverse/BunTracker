@@ -188,7 +188,7 @@ export function HomePage() {
       </div>
 
       <div className="absolute right-4 bottom-4 z-50">
-        <LangSelector />
+        <LangSelector flagOnly />
       </div>
     </div>
   );

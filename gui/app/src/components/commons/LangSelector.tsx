@@ -1,4 +1,5 @@
 import { useLocalization } from '@fluent/react';
+import globe from '@twemoji/svg/1f30e.svg';
 import { useEffect, useMemo, useContext } from 'react';
 import { useForm } from 'react-hook-form';
 import { useConfig } from '@/hooks/config';
@@ -9,9 +10,11 @@ import { Dropdown, DropdownDirection } from './Dropdown';
 export function LangSelector({
   direction = 'up',
   alignment = 'right',
+  flagOnly = false,
 }: {
   direction?: DropdownDirection;
   alignment?: 'right' | 'left';
+  flagOnly?: boolean;
 }) {
   const { changeLocales } = useContext(LangContext);
   const { l10n } = useLocalization();
@@ -19,6 +22,8 @@ export function LangSelector({
   const { control, watch, handleSubmit } = useForm<{ lang: string }>({
     defaultValues: { lang: config?.lang || 'en' },
   });
+  const selectedLangKey = watch('lang');
+  const selectedLang = langs.find(({ key }) => key === selectedLangKey);
 
   const languagesItems = useMemo(
     () =>
@@ -29,6 +34,7 @@ export function LangSelector({
               draggable="false"
               className="inline-block w-auto h-[1em] -translate-y-[0.05em]"
               src={emoji}
+              alt=""
             />
             {' ' + name}
           </div>
@@ -48,6 +54,10 @@ export function LangSelector({
     setConfig({ lang: value.lang });
   };
 
+  const flagOnlyLabel = selectedLang
+    ? `${l10n.getString('settings-general-interface-lang')}: ${selectedLang.name}`
+    : l10n.getString('settings-general-interface-lang-placeholder');
+
   return (
     <Dropdown
       control={control}
@@ -58,6 +68,23 @@ export function LangSelector({
       items={languagesItems}
       direction={direction}
       alignment={alignment}
+      hideChevron={flagOnly}
+      triggerClassName={
+        flagOnly ? 'justify-center w-[42px] h-[42px] p-0' : undefined
+      }
+      ariaLabel={flagOnly ? flagOnlyLabel : undefined}
+      renderValue={
+        flagOnly
+          ? () => (
+              <img
+                draggable="false"
+                className="block w-5 h-5"
+                src={selectedLang?.emoji ?? globe}
+                alt=""
+              />
+            )
+          : undefined
+      }
     />
   );
 }
