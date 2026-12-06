@@ -231,7 +231,14 @@ export function ClaudeTrackerWindowCard({
       <span
         aria-hidden="true"
         className="tracker-motion-rim"
-        style={{ '--battery-low': batteryRedness(batteryPct) } as CSSProperties}
+        style={
+          {
+            '--battery-low': batteryRedness(
+              batteryPct,
+              !!config?.showBatteryIndicator
+            ),
+          } as CSSProperties
+        }
       />
     </div>
   );

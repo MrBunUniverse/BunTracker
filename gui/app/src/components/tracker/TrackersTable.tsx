@@ -350,7 +350,9 @@ function Row({
               aria-hidden="true"
               className="tracker-motion-rim"
               style={
-                { '--battery-low': batteryRedness(batteryPct) } as CSSProperties
+                {
+                  '--battery-low': batteryRedness(batteryPct, showBattery),
+                } as CSSProperties
               }
             />
           </div>
