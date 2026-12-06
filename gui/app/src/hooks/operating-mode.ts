@@ -1,16 +1,17 @@
-import { useAtom, useStore, createStore } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
+import { atom, useAtom, useStore, createStore } from 'jotai';
+import { atomWithStorage, createJSONStorage } from 'jotai/utils';
 import { useMemo, useCallback, useEffect } from 'react';
-import { Builder } from 'flatbuffers';
 import { useWebsocketAPI } from './websocket-api';
 import { bonesAtom, bonesFeedCountAtom } from '@/store/app-store';
 import {
   BroadcastMode,
   CHATBOX_DEFAULTS,
   broadcastModeFromFlags,
-  broadcastModeToFlags,
+  broadcastModeUpdates,
+  mergeChatboxReply,
   migrateChatboxFlags,
 } from '@/utils/broadcast-mode';
+import { ForcedSkeletonHeightT } from '@/utils/skeleton-height';
 
 export type { BroadcastMode } from '@/utils/broadcast-mode';
 export {
@@ -33,22 +34,6 @@ import {
   OSCSettingsT,
   BoneT,
 } from 'solarxr-protocol';
-
-/**
- * The generated code skips a value equal to its default (false, 0), so turning a chatbox
- * toggle off or setting the floor to 0 never reached the server. Every field here is optional
- * and only written when set, so forcing defaults sends exactly what was set.
- */
-class ForcedSkeletonHeightT extends SkeletonHeightT {
-  pack(builder: Builder) {
-    builder.forceDefaults(true);
-    try {
-      return super.pack(builder);
-    } finally {
-      builder.forceDefaults(false);
-    }
-  }
-}
 
 export type OperatingMode = 'quest_standalone' | 'pcvr';
 
@@ -91,6 +76,22 @@ export const operatingModeAtom = atomWithStorage<OperatingMode>(
 // Local storage only covers the moment before the server answers: useOperatingMode asks for the server's
 // settings on mount and overwrites floorClip, footPlant, correction strength, OSC rate and chatbox.
 // Elevation (floorOffset) stays local: SettingsResponse's floorHeight is the skeleton floor, not the Quest elevation.
+// Set when saved state from before the battery toggle was migrated on read; the next settings
+// reply then turns off a server-side battery left on by the old mode switch.
+let legacyBatteryOff = false;
+const questStateStorage = createJSONStorage<QuestStandaloneState>(() => localStorage);
+const getSavedQuestState = questStateStorage.getItem;
+questStateStorage.getItem = (key, initialValue) => {
+  const saved = getSavedQuestState(key, initialValue);
+  const migrated = migrateChatboxFlags(saved);
+  if (!migrated) return saved;
+  legacyBatteryOff = true;
+  return { ...saved, ...migrated };
+};
+
+/** Bumped to send the current chatbox message now (Test Broadcast); ChatboxDropdown sends it. */
+export const chatboxSendNowAtom = atom(0);
+
 export const questStandaloneStateAtom = atomWithStorage<QuestStandaloneState>(
   'slimevr_quest_standalone_state_v2',
   {
@@ -109,7 +110,10 @@ export const questStandaloneStateAtom = atomWithStorage<QuestStandaloneState>(
     activeProfile: 'STANDING',
     lastCalibrated: null,
     anchorStatus: 'LOCKED',
-  }
+  },
+  questStateStorage,
+  // Read (and migrate) saved state before the first render, so no control acts on legacy values.
+  { getOnInit: true }
 );
 
 type ToggleChanges = {
@@ -231,23 +235,18 @@ export function useOperatingMode() {
           ? prev.correctionStrength
           : (model.legTweaks?.correctionStrength ?? prev.correctionStrength),
         oscRate: recent('oscRate') ? prev.oscRate : (skeleton?.oscRate ?? prev.oscRate),
-        chatboxEnabled: recent('chatboxEnabled')
-          ? prev.chatboxEnabled
-          : (skeleton?.chatboxEnabled ?? prev.chatboxEnabled),
-        chatboxOnlyMode: recent('chatboxOnlyMode')
-          ? prev.chatboxOnlyMode
-          : (skeleton?.chatboxOnly ?? prev.chatboxOnlyMode),
       };
     });
 
-    // One-time move of saved state from before the battery toggle came back. Done here, not on
-    // mount, so the socket is open for the sync.
-    const saved = store.get(questStandaloneStateAtom);
-    const migrated = migrateChatboxFlags(saved);
-    if (migrated) {
-      setState((prev) => ({ ...prev, ...migrated }));
-      if (saved.chatboxEnabled) syncToServer({ chatboxEnabled: false });
-    }
+    const { next, turnBatteryOff } = mergeChatboxReply(
+      store.get(questStandaloneStateAtom),
+      skeleton,
+      recent,
+      legacyBatteryOff
+    );
+    if (skeleton) legacyBatteryOff = false;
+    setState(next);
+    if (turnBatteryOff) syncToServer({ chatboxEnabled: false });
   });
 
   /** Sends only the settings named in `updates`; everything else is left alone. */
@@ -302,11 +301,11 @@ export function useOperatingMode() {
   };
 
   // Memoised: ChatboxDropdown's effects depend on these, and a new function each render would resend in a loop.
+  // Sends the same combined message as the periodic broadcast (built in ChatboxDropdown), so a
+  // test never replaces the sticky note, music or heart rate with a battery-only message.
   const triggerChatboxStatus = useCallback(() => {
-    const skeletonHeight = new SkeletonHeightT();
-    skeletonHeight.chatboxTrigger = true;
-    sendSkeletonHeight(skeletonHeight);
-  }, [sendSkeletonHeight]);
+    store.set(chatboxSendNowAtom, (n) => n + 1);
+  }, [store]);
 
   const sendChatboxCustomMessage = useCallback(
     (message: string) => {
@@ -459,16 +458,13 @@ export function useOperatingMode() {
   );
 
   const setBroadcastMode = (nextMode: BroadcastMode) => {
-    // Full body means no chatbox at all, so the battery broadcast stops too.
-    const updates: Partial<QuestStandaloneState> =
-      nextMode === 'full_body'
-        ? { ...broadcastModeToFlags(nextMode), chatboxEnabled: false }
-        : broadcastModeToFlags(nextMode);
+    const updates = broadcastModeUpdates(nextMode);
     setState((prev) => ({ ...prev, ...updates }));
     syncToServer(updates);
   };
 
   const setChatboxEnabled = (val: boolean) => {
+    legacyBatteryOff = false;
     setState((prev) => ({ ...prev, chatboxEnabled: val }));
     syncToServer({ chatboxEnabled: val });
   };

@@ -398,26 +398,24 @@ export function VRCOSCSettings() {
                       Automatic Periodic Broadcast
                     </span>
                     <span className="text-ui-2xs text-background-30 mt-0.5">
-                      Sends updated battery percentages every 30 seconds into
-                      VRChat
+                      Adds tracker battery levels and low-battery alerts to the
+                      chatbox
                     </span>
                   </div>
                   <div className="flex items-center gap-3">
-                    {floorAnchor.chatboxEnabled && (
-                      <button
-                        type="button"
-                        onClick={handleSendChatbox}
-                        className={classNames(
-                          'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer',
-                          chatboxSent
-                            ? 'bg-status-success/20 text-status-success border border-status-success/30 font-semibold'
-                            : 'bg-background-10/[0.08] hover:bg-black/[0.08] text-background-10 border border-background-10/[0.1]'
-                        )}
-                        title="Test broadcast to VRChat chatbox now"
-                      >
-                        {chatboxSent ? '✓ Broadcasted' : 'Test Broadcast'}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={handleSendChatbox}
+                      className={classNames(
+                        'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer',
+                        chatboxSent
+                          ? 'bg-status-success/20 text-status-success border border-status-success/30 font-semibold'
+                          : 'bg-background-10/[0.08] hover:bg-black/[0.08] text-background-10 border border-background-10/[0.1]'
+                      )}
+                      title="Test broadcast to VRChat chatbox now"
+                    >
+                      {chatboxSent ? '✓ Broadcasted' : 'Test Broadcast'}
+                    </button>
                     <Toggle
                       checked={floorAnchor.chatboxEnabled}
                       onChange={setChatboxEnabled}

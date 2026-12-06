@@ -30,6 +30,7 @@ import {
   BROADCAST_MODE_OPTIONS,
   STICKY_ONLY_HINT,
   STICKY_ONLY_TIMEOUT_NOTE,
+  chatboxSendNowAtom,
   useOperatingMode,
 } from '@/hooks/operating-mode';
 import { StatusBarTile } from '@/components/shell/StatusBarTile';
@@ -576,6 +577,19 @@ export function ChatboxDropdown({
     appleMusicInfo.playing,
     sendChatboxCustomMessage,
   ]);
+
+  // Test Broadcast: send the current combined message now, only for bumps after mount.
+  const sendNowCount = useAtomValue(chatboxSendNowAtom);
+  const seenSendNowRef = useRef(sendNowCount);
+  useEffect(() => {
+    if (sendNowCount === seenSendNowRef.current) return;
+    seenSendNowRef.current = sendNowCount;
+    const msg = broadcastMsgGetterRef.current();
+    if (msg) {
+      sendChatboxCustomMessage(msg);
+      lastBroadcastMsgRef.current = msg;
+    }
+  }, [sendNowCount, sendChatboxCustomMessage]);
 
   // Close when clicking outside
   useEffect(() => {
@@ -1181,7 +1195,7 @@ export function ChatboxDropdown({
                     label="Battery in chatbox"
                     description={
                       broadcastMode === 'full_body_sticky'
-                        ? 'Share tracker battery levels every 30s'
+                        ? 'Add tracker battery levels and low-battery alerts'
                         : 'Needs Full body + Sticky note'
                     }
                   >

@@ -89,6 +89,12 @@ class VRCOSCHandler(
 	private var vrcOscQueryHandler: VRCOSCQueryHandler? = null
 	private var lastChatboxSendTime: Long = 0
 	private var lastChatboxAlertTime: Long = 0
+
+	// When the GUI last sent its combined chatbox message (sticky, music, heart rate, battery).
+	// While it keeps sending, the GUI is the periodic sender and the battery-only status below
+	// stays quiet so it never replaces that message.
+	@Volatile
+	private var lastGuiChatboxTime: Long = 0
 	private val recoveryNotifications = mutableMapOf<Int, Pair<Boolean, Long>>()
 
 	init {
@@ -815,10 +821,17 @@ class VRCOSCHandler(
 		}
 	}
 
+	/** A chatbox message from the GUI: marks the GUI as the periodic chatbox sender. */
+	fun sendGuiChatboxMessage(message: String) {
+		lastGuiChatboxTime = System.currentTimeMillis()
+		sendChatboxMessage(message, playSound = false)
+	}
+
 	fun sendTrackerRecoveryNotification(tracker: Tracker, recovered: Boolean) {
 		val questConfig = server.configManager.vrConfig.questStandalone
 		val resetConfig = server.configManager.vrConfig.resetsConfig
-		if (!questConfig.chatboxEnabled || questConfig.chatboxOnlyMode || !resetConfig.recoveryChatboxNotifications) return
+		// Gated by the Reset reminders setting only, not by Battery in chatbox.
+		if (questConfig.chatboxOnlyMode || !resetConfig.recoveryChatboxNotifications) return
 
 		val now = System.currentTimeMillis()
 		val previous = recoveryNotifications[tracker.id]
@@ -871,8 +884,8 @@ class VRCOSCHandler(
 			}
 		}
 
-		// Periodic broadcast
-		if (now - lastChatboxSendTime > intervalMs) {
+		// Periodic battery status, only while the GUI is not sending its combined message
+		if (now - lastChatboxSendTime > intervalMs && now - lastGuiChatboxTime > intervalMs) {
 			lastChatboxSendTime = now
 			val statusMsg = buildBatteryStatusMessage()
 			if (statusMsg.isNotBlank()) {

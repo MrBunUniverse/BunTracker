@@ -53,8 +53,9 @@ export const CHATBOX_DEFAULTS: ChatboxFlags = {
 
 /**
  * Saved state from before the battery toggle came back has no chatboxBroadcastEnabled, and
- * "Full body + Sticky note" was stored as chatboxEnabled. Keeps that mode and turns the battery
- * toggle off. Returns null when the saved state needs no change.
+ * "Full body + Sticky note" was stored as chatboxEnabled. Keeps that mode and never carries the
+ * old chatboxEnabled forward as a battery opt-in. Returns null when the saved state needs no change.
+ * Runs when the saved state is read, before any control or settings reply can touch it.
  */
 export function migrateChatboxFlags(saved: Partial<ChatboxFlags>): ChatboxFlags | null {
   if (typeof saved.chatboxBroadcastEnabled === 'boolean') return null;
@@ -65,13 +66,59 @@ export function migrateChatboxFlags(saved: Partial<ChatboxFlags>): ChatboxFlags 
   };
 }
 
-export function applyBroadcastMode(
-  mode: BroadcastMode,
-  sync: (flags: BroadcastModeFlags) => void
-): BroadcastModeFlags {
+/** The state changes for picking a broadcast mode. Full body has no chatbox, so battery stops too. */
+export function broadcastModeUpdates(mode: BroadcastMode): Partial<ChatboxFlags> {
   const flags = broadcastModeToFlags(mode);
-  sync(flags);
-  return flags;
+  return mode === 'full_body' ? { ...flags, chatboxEnabled: false } : flags;
+}
+
+export interface ChatboxReply {
+  chatboxEnabled?: boolean | null;
+  chatboxOnly?: boolean | null;
+}
+
+/**
+ * Merges the server's chatbox flags from a settings reply. The server is authoritative, and a
+ * false field is left out of the reply, so a missing field means off. A value changed here in
+ * the last moments (`recent`) is kept, since the reply may predate it.
+ * `legacyBatteryOff`: saved state was just migrated, so a server-side battery still on from the
+ * old mode switch is turned off (`turnBatteryOff` tells the caller to sync that).
+ */
+export function mergeChatboxReply<T extends ChatboxFlags>(
+  prev: T,
+  reply: ChatboxReply | null | undefined,
+  recent: (key: keyof ChatboxFlags) => boolean,
+  legacyBatteryOff: boolean
+): { next: T; turnBatteryOff: boolean } {
+  if (!reply) return { next: prev, turnBatteryOff: false };
+  const batteryFromServer = !recent('chatboxEnabled');
+  let battery = batteryFromServer ? !!reply.chatboxEnabled : prev.chatboxEnabled;
+  const turnBatteryOff = legacyBatteryOff && batteryFromServer && battery;
+  if (turnBatteryOff) battery = false;
+  return {
+    next: {
+      ...prev,
+      chatboxEnabled: battery,
+      chatboxOnlyMode: recent('chatboxOnlyMode')
+        ? prev.chatboxOnlyMode
+        : !!reply.chatboxOnly,
+    },
+    turnBatteryOff,
+  };
+}
+
+export const CHATBOX_MAX_LENGTH = 144;
+
+/** Fits "🔋 a:1 b:2" into `room` characters by whole entries; '' when not even one fits. */
+function fitBatteryLine(line: string, room: number): string {
+  if (line.length <= room) return line;
+  const [icon, ...entries] = line.split(' ');
+  let fitted = icon;
+  for (const entry of entries) {
+    if (fitted.length + 1 + entry.length > room) break;
+    fitted += ` ${entry}`;
+  }
+  return fitted === icon ? '' : fitted;
 }
 
 export interface ChatboxMessageParts {
@@ -100,12 +147,13 @@ export function buildChatboxMessage({
   const lines = [stickyText, musicText, stickyOnly ? '' : bpmText].filter(
     (line): line is string => !!line
   );
+  let text = lines.join('\n').slice(0, CHATBOX_MAX_LENGTH);
   if (batteryEnabled && !stickyOnly) {
-    let battLine = batteryLine(false);
-    if ([...lines, battLine].filter(Boolean).join('\n').length > 140) {
-      battLine = batteryLine(true);
-    }
-    if (battLine) lines.push(battLine);
+    const room = CHATBOX_MAX_LENGTH - (text ? text.length + 1 : 0);
+    const full = batteryLine(false);
+    const battLine =
+      full.length <= room ? full : fitBatteryLine(batteryLine(true), room);
+    if (battLine) text = text ? `${text}\n${battLine}` : battLine;
   }
-  return lines.join('\n').slice(0, 144);
+  return text;
 }
