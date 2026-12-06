@@ -23,7 +23,8 @@ import { useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { isEqual } from '@react-hookz/deep-equal';
 import { flatTrackersAtom } from '@/store/app-store';
-import { demoModeAtom, DEMO_TRACKERS_SET } from '@/store/demo-trackers';
+import { DEMO_TRACKERS_SET } from '@/store/demo-trackers';
+import { buildChatboxMessage } from '@/utils/broadcast-mode';
 import { useElectron } from '@/hooks/electron';
 import {
   BROADCAST_MODE_OPTIONS,
@@ -257,36 +258,40 @@ const trackerSummariesAtom = selectAtom(
   (flatTrackers) => ({
     // The sample trackers shown in demo mode must never be announced to other players.
     demo: flatTrackers === DEMO_TRACKERS_SET,
-    trackers: flatTrackers.map(({ tracker, device }) => {
-      const isConnected =
-        tracker.status === TrackerStatusEnum.OK ||
-        tracker.status === TrackerStatusEnum.BUSY;
-      const batteryPct = device?.hardwareStatus?.batteryPctEstimate;
-      const batteryVoltage = device?.hardwareStatus?.batteryVoltage;
+    // Only hardware (IMU) trackers, like the server's own battery message: VMC and other
+    // virtual inputs have no battery and only showed up as "VMC#12:Active".
+    trackers: flatTrackers
+      .filter(({ tracker }) => tracker.info?.isImu)
+      .map(({ tracker, device }) => {
+        const isConnected =
+          tracker.status === TrackerStatusEnum.OK ||
+          tracker.status === TrackerStatusEnum.BUSY;
+        const batteryPct = device?.hardwareStatus?.batteryPctEstimate;
+        const batteryVoltage = device?.hardwareStatus?.batteryVoltage;
 
-      let displayBattery = '—';
-      if (!isConnected) {
-        displayBattery = 'Offline';
-      } else if (batteryPct != null) {
-        displayBattery = `${Math.round(batteryPct)}%`;
-      } else if (batteryVoltage != null && batteryVoltage > 0) {
-        displayBattery = `${batteryVoltage.toFixed(1)}V`;
-      } else {
-        displayBattery = 'Active';
-      }
+        let displayBattery = '—';
+        if (!isConnected) {
+          displayBattery = 'Offline';
+        } else if (batteryPct != null) {
+          displayBattery = `${Math.round(batteryPct)}%`;
+        } else if (batteryVoltage != null && batteryVoltage > 0) {
+          displayBattery = `${batteryVoltage.toFixed(1)}V`;
+        } else {
+          displayBattery = 'Active';
+        }
 
-      return {
-        id: tracker.trackerId?.trackerNum ?? 0,
-        name:
-          tracker.info?.customName?.toString() ||
-          tracker.info?.displayName?.toString() ||
-          'Tracker',
-        bodyPart: tracker.info?.bodyPart,
-        isConnected,
-        batteryPct,
-        displayBattery,
-      };
-    }),
+        return {
+          id: tracker.trackerId?.trackerNum ?? 0,
+          name:
+            tracker.info?.customName?.toString() ||
+            tracker.info?.displayName?.toString() ||
+            'Tracker',
+          bodyPart: tracker.info?.bodyPart,
+          isConnected,
+          batteryPct,
+          displayBattery,
+        };
+      }),
   }),
   isEqual
 );
@@ -373,6 +378,7 @@ export function ChatboxDropdown({
     floorAnchor,
     broadcastMode,
     setBroadcastMode,
+    setChatboxEnabled,
     setChatboxCustomPinnedEnabled,
     setChatboxCustomPinnedText,
     setChatboxAppleMusicEnabled,
@@ -382,7 +388,6 @@ export function ChatboxDropdown({
   const isChatboxActive = broadcastMode !== 'full_body';
   const isStickyOnly = broadcastMode === 'sticky_only';
 
-  const isDemoMode = useAtomValue(demoModeAtom);
   // Re-renders only when a tracker connects, disconnects or its battery changes.
   const { demo: showingDemoTrackers, trackers: trackerSummaries } =
     useAtomValue(trackerSummariesAtom);
@@ -445,60 +450,33 @@ export function ChatboxDropdown({
 
   // Combined chatbox broadcast message generator
   const getCombinedBroadcastMessage = useCallback(
-    (forceIncludeBattery = false) => {
-      if (!isChatboxActive) return '';
-      const stickyEnabled = floorAnchor.chatboxCustomPinnedEnabled;
-      const musicEnabled = floorAnchor.chatboxAppleMusicEnabled;
-      const batteryEnabled =
-        !isStickyOnly &&
-        (broadcastMode === 'full_body_sticky' || forceIncludeBattery);
-
-      const stickyText = floorAnchor.chatboxCustomPinnedText?.trim();
-      const musicText =
-        appleMusicInfo.playing && appleMusicInfo.formatted
-          ? MUSIC_STYLES[musicStyle].format({
-              track: appleMusicInfo.track,
-              artist: appleMusicInfo.artist,
-              pos: appleMusicInfo.pos,
-              dur: appleMusicInfo.dur,
-            })
-          : '';
-      const bpmText =
-        !isStickyOnly && fakeBpm.enabled && fakeBpm.formattedBpmText
-          ? HEART_STYLES[heartStyle].format(fakeBpm.currentBpm)
-          : '';
-
-      const lines: string[] = [];
-      if (stickyEnabled && stickyText) {
-        lines.push(stickyText);
-      }
-      if (musicEnabled && musicText) {
-        lines.push(musicText);
-      }
-      if (bpmText) {
-        lines.push(bpmText);
-      }
-      if (batteryEnabled) {
-        let battLine = getBatterySummaryText(false);
-        const testCombined = [...lines, battLine].filter(Boolean).join('\n');
-        if (testCombined.length > 140) {
-          battLine = getBatterySummaryText(true);
-        }
-        if (battLine) {
-          lines.push(battLine);
-        }
-      }
-
-      let result = lines.join('\n');
-      if (result.length > 144) {
-        result = result.slice(0, 144);
-      }
-      return result;
-    },
+    () =>
+      buildChatboxMessage({
+        mode: broadcastMode,
+        batteryEnabled: floorAnchor.chatboxEnabled,
+        stickyText: floorAnchor.chatboxCustomPinnedEnabled
+          ? floorAnchor.chatboxCustomPinnedText?.trim()
+          : '',
+        musicText:
+          floorAnchor.chatboxAppleMusicEnabled &&
+          appleMusicInfo.playing &&
+          appleMusicInfo.formatted
+            ? MUSIC_STYLES[musicStyle].format({
+                track: appleMusicInfo.track,
+                artist: appleMusicInfo.artist,
+                pos: appleMusicInfo.pos,
+                dur: appleMusicInfo.dur,
+              })
+            : '',
+        bpmText:
+          fakeBpm.enabled && fakeBpm.formattedBpmText
+            ? HEART_STYLES[heartStyle].format(fakeBpm.currentBpm)
+            : '',
+        batteryLine: getBatterySummaryText,
+      }),
     [
-      isChatboxActive,
-      isStickyOnly,
       broadcastMode,
+      floorAnchor.chatboxEnabled,
       floorAnchor.chatboxCustomPinnedEnabled,
       floorAnchor.chatboxAppleMusicEnabled,
       floorAnchor.chatboxCustomPinnedText,
@@ -525,8 +503,7 @@ export function ChatboxDropdown({
     isChatboxActive &&
     (floorAnchor.chatboxCustomPinnedEnabled ||
       floorAnchor.chatboxAppleMusicEnabled ||
-      broadcastMode === 'full_body_sticky' ||
-      (!isStickyOnly && fakeBpm.enabled));
+      (!isStickyOnly && (floorAnchor.chatboxEnabled || fakeBpm.enabled)));
 
   const openPanel = useCallback(() => {
     if (panelExitTimerRef.current !== null) {
@@ -1199,6 +1176,27 @@ export function ChatboxDropdown({
               </div>
 
               <div className="chatbox-body flex min-h-0 flex-1 flex-col gap-5">
+                <SettingGroup title="Chatbox">
+                  <SettingRow
+                    label="Battery in chatbox"
+                    description={
+                      broadcastMode === 'full_body_sticky'
+                        ? 'Share tracker battery levels every 30s'
+                        : 'Needs Full body + Sticky note'
+                    }
+                  >
+                    <Toggle
+                      checked={
+                        broadcastMode === 'full_body_sticky' &&
+                        floorAnchor.chatboxEnabled
+                      }
+                      onChange={setChatboxEnabled}
+                      disabled={broadcastMode !== 'full_body_sticky'}
+                      label="Battery in chatbox"
+                    />
+                  </SettingRow>
+                </SettingGroup>
+
                 <SettingGroup title="Connection">
                   <SettingRow
                     label="Headset address"
@@ -1237,7 +1235,7 @@ export function ChatboxDropdown({
                     <span className="tnum text-ui-xs text-background-20">
                       {isStickyOnly
                         ? 'Muted in Sticky note only'
-                        : `${connectedCount} connected${avgBattery != null ? ` · ${avgBattery}% avg battery` : ''}${isDemoMode ? ' · demo' : ''}`}
+                        : `${connectedCount} connected${avgBattery != null ? ` · ${avgBattery}% avg battery` : ''}${showingDemoTrackers ? ' · demo' : ''}`}
                     </span>
                   </SettingRow>
                 </SettingGroup>

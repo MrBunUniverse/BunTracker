@@ -27,6 +27,7 @@ import {
   useOperatingMode,
 } from '@/hooks/operating-mode';
 import { SegmentedControl } from '@/components/commons/SegmentedControl';
+import { Toggle } from '@/components/commons/Toggle';
 import { useElectron } from '@/hooks/electron';
 import classNames from 'classnames';
 import {
@@ -76,9 +77,11 @@ export function VRCOSCSettings() {
   const { sendRPCPacket, useRPCPacket } = useWebsocketAPI();
   const { oscValidator } = useOscSettingsValidator();
   const {
+    floorAnchor,
     isQuestStandalone,
     broadcastMode,
     setBroadcastMode,
+    setChatboxEnabled,
     triggerChatboxStatus,
   } = useOperatingMode();
   const electron = useElectron();
@@ -380,21 +383,6 @@ export function VRCOSCSettings() {
                         : 'Sends trackers only; chatbox is off'}
                   </span>
                 </div>
-                {broadcastMode === 'full_body_sticky' && (
-                  <button
-                    type="button"
-                    onClick={handleSendChatbox}
-                    className={classNames(
-                      'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer',
-                      chatboxSent
-                        ? 'bg-status-success/20 text-status-success border border-status-success/30 font-semibold'
-                        : 'bg-background-10/[0.08] hover:bg-black/[0.08] text-background-10 border border-background-10/[0.1]'
-                    )}
-                    title="Test broadcast to VRChat chatbox now"
-                  >
-                    {chatboxSent ? '✓ Broadcasted' : 'Test Broadcast'}
-                  </button>
-                )}
               </div>
               <SegmentedControl
                 ariaLabel="Broadcast mode"
@@ -403,6 +391,42 @@ export function VRCOSCSettings() {
                 onChange={setBroadcastMode}
                 options={[...BROADCAST_MODE_OPTIONS]}
               />
+              {broadcastMode === 'full_body_sticky' && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-col">
+                    <span className="text-ui-xs font-semibold text-background-10">
+                      Automatic Periodic Broadcast
+                    </span>
+                    <span className="text-ui-2xs text-background-30 mt-0.5">
+                      Sends updated battery percentages every 30 seconds into
+                      VRChat
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {floorAnchor.chatboxEnabled && (
+                      <button
+                        type="button"
+                        onClick={handleSendChatbox}
+                        className={classNames(
+                          'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer',
+                          chatboxSent
+                            ? 'bg-status-success/20 text-status-success border border-status-success/30 font-semibold'
+                            : 'bg-background-10/[0.08] hover:bg-black/[0.08] text-background-10 border border-background-10/[0.1]'
+                        )}
+                        title="Test broadcast to VRChat chatbox now"
+                      >
+                        {chatboxSent ? '✓ Broadcasted' : 'Test Broadcast'}
+                      </button>
+                    )}
+                    <Toggle
+                      checked={floorAnchor.chatboxEnabled}
+                      onChange={setChatboxEnabled}
+                      label="Automatic Periodic Broadcast"
+                      title="Toggle chatbox battery status"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </>
         </SettingsPagePaneLayout>

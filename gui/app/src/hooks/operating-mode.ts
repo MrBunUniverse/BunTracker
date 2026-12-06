@@ -6,8 +6,10 @@ import { useWebsocketAPI } from './websocket-api';
 import { bonesAtom, bonesFeedCountAtom } from '@/store/app-store';
 import {
   BroadcastMode,
+  CHATBOX_DEFAULTS,
   broadcastModeFromFlags,
   broadcastModeToFlags,
+  migrateChatboxFlags,
 } from '@/utils/broadcast-mode';
 
 export type { BroadcastMode } from '@/utils/broadcast-mode';
@@ -67,8 +69,11 @@ export interface QuestStandaloneState {
   skatingCorrectionStrength: number;
   hmdVerticalOffset: number; // in meters
   oscRate: number; // 30, 50, 60, 90 Hz
+  /** "Battery in chatbox": tracker battery lines and low-battery alerts (server flag). */
   chatboxEnabled: boolean;
   chatboxOnlyMode: boolean;
+  /** Chatbox on alongside trackers ("Full body + Sticky note"). Local only. */
+  chatboxBroadcastEnabled: boolean;
   chatboxCustomPinnedEnabled: boolean;
   chatboxCustomPinnedText: string;
   chatboxAppleMusicEnabled: boolean;
@@ -96,8 +101,7 @@ export const questStandaloneStateAtom = atomWithStorage<QuestStandaloneState>(
     skatingCorrectionStrength: 0.5,
     hmdVerticalOffset: 0.0,
     oscRate: 60,
-    chatboxEnabled: true,
-    chatboxOnlyMode: false,
+    ...CHATBOX_DEFAULTS,
     chatboxCustomPinnedEnabled: false,
     chatboxCustomPinnedText: '',
     chatboxAppleMusicEnabled: false,
@@ -235,6 +239,15 @@ export function useOperatingMode() {
           : (skeleton?.chatboxOnly ?? prev.chatboxOnlyMode),
       };
     });
+
+    // One-time move of saved state from before the battery toggle came back. Done here, not on
+    // mount, so the socket is open for the sync.
+    const saved = store.get(questStandaloneStateAtom);
+    const migrated = migrateChatboxFlags(saved);
+    if (migrated) {
+      setState((prev) => ({ ...prev, ...migrated }));
+      if (saved.chatboxEnabled) syncToServer({ chatboxEnabled: false });
+    }
   });
 
   /** Sends only the settings named in `updates`; everything else is left alone. */
@@ -439,16 +452,20 @@ export function useOperatingMode() {
   const broadcastMode = useMemo(
     () =>
       broadcastModeFromFlags({
-        chatboxEnabled: state.chatboxEnabled,
+        chatboxBroadcastEnabled: state.chatboxBroadcastEnabled,
         chatboxOnlyMode: state.chatboxOnlyMode,
       }),
-    [state.chatboxEnabled, state.chatboxOnlyMode]
+    [state.chatboxBroadcastEnabled, state.chatboxOnlyMode]
   );
 
   const setBroadcastMode = (nextMode: BroadcastMode) => {
-    const flags = broadcastModeToFlags(nextMode);
-    setState((prev) => ({ ...prev, ...flags }));
-    syncToServer(flags);
+    // Full body means no chatbox at all, so the battery broadcast stops too.
+    const updates: Partial<QuestStandaloneState> =
+      nextMode === 'full_body'
+        ? { ...broadcastModeToFlags(nextMode), chatboxEnabled: false }
+        : broadcastModeToFlags(nextMode);
+    setState((prev) => ({ ...prev, ...updates }));
+    syncToServer(updates);
   };
 
   const setChatboxEnabled = (val: boolean) => {
