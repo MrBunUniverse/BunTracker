@@ -109,16 +109,17 @@ export function mergeChatboxReply<T extends ChatboxFlags>(
 
 export const CHATBOX_MAX_LENGTH = 144;
 
-/** Fits "🔋 a:1 b:2" into `room` characters by whole entries; '' when not even one fits. */
-function fitBatteryLine(line: string, room: number): string {
-  if (line.length <= room) return line;
-  const [icon, ...entries] = line.split(' ');
-  let fitted = icon;
+const BATTERY_ICON = '🔋';
+
+/** Joins whole battery entries into "🔋 a:1 b:2" within `room` characters; '' when none fit. */
+export function fitBatteryEntries(entries: string[], room: number): string {
+  let line = '';
   for (const entry of entries) {
-    if (fitted.length + 1 + entry.length > room) break;
-    fitted += ` ${entry}`;
+    const next = `${line || BATTERY_ICON} ${entry}`;
+    if (next.length > room) break;
+    line = next;
   }
-  return fitted === icon ? '' : fitted;
+  return line;
 }
 
 export interface ChatboxMessageParts {
@@ -129,8 +130,8 @@ export interface ChatboxMessageParts {
   stickyText?: string;
   musicText?: string;
   bpmText?: string;
-  /** Tracker battery line, `compact` when the full one does not fit. */
-  batteryLine: (compact: boolean) => string;
+  /** One "name:level" entry per tracker, `compact` names when the full ones do not fit. */
+  batteryEntries: (compact: boolean) => string[];
 }
 
 /** The text sent to the VRChat chatbox (and shown as its preview). */
@@ -140,7 +141,7 @@ export function buildChatboxMessage({
   stickyText,
   musicText,
   bpmText,
-  batteryLine,
+  batteryEntries,
 }: ChatboxMessageParts): string {
   if (mode === 'full_body') return '';
   const stickyOnly = mode === 'sticky_only';
@@ -150,9 +151,13 @@ export function buildChatboxMessage({
   let text = lines.join('\n').slice(0, CHATBOX_MAX_LENGTH);
   if (batteryEnabled && !stickyOnly) {
     const room = CHATBOX_MAX_LENGTH - (text ? text.length + 1 : 0);
-    const full = batteryLine(false);
+    // All full entries when they fit, else as many whole compact entries as fit.
+    const full = batteryEntries(false);
+    const fullLine = fitBatteryEntries(full, room);
     const battLine =
-      full.length <= room ? full : fitBatteryLine(batteryLine(true), room);
+      full.length > 0 && fullLine === `${BATTERY_ICON} ${full.join(' ')}`
+        ? fullLine
+        : fitBatteryEntries(batteryEntries(true), room);
     if (battLine) text = text ? `${text}\n${battLine}` : battLine;
   }
   return text;

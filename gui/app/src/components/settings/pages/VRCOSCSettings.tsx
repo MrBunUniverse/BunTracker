@@ -24,8 +24,10 @@ import { boolean, object } from 'yup';
 import {
   BROADCAST_MODE_OPTIONS,
   STICKY_ONLY_HINT,
+  chatboxMessageAtom,
   useOperatingMode,
 } from '@/hooks/operating-mode';
+import { useAtomValue } from 'jotai';
 import { SegmentedControl } from '@/components/commons/SegmentedControl';
 import { Toggle } from '@/components/commons/Toggle';
 import { useElectron } from '@/hooks/electron';
@@ -86,6 +88,7 @@ export function VRCOSCSettings() {
   } = useOperatingMode();
   const electron = useElectron();
   const [chatboxSent, setChatboxSent] = useState(false);
+  const hasChatboxMessage = useAtomValue(chatboxMessageAtom) !== '';
 
   const handleSendChatbox = () => {
     setChatboxSent(true);
@@ -406,15 +409,20 @@ export function VRCOSCSettings() {
                     <button
                       type="button"
                       onClick={handleSendChatbox}
+                      disabled={!hasChatboxMessage}
                       className={classNames(
-                        'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer',
+                        'px-3 py-1.5 rounded-[8px] text-ui-2xs font-medium transition-all active:scale-[0.98] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
                         chatboxSent
                           ? 'bg-status-success/20 text-status-success border border-status-success/30 font-semibold'
                           : 'bg-background-10/[0.08] hover:bg-black/[0.08] text-background-10 border border-background-10/[0.1]'
                       )}
                       title="Test broadcast to VRChat chatbox now"
                     >
-                      {chatboxSent ? '✓ Broadcasted' : 'Test Broadcast'}
+                      {!hasChatboxMessage
+                        ? 'Nothing to send'
+                        : chatboxSent
+                          ? '✓ Broadcasted'
+                          : 'Test Broadcast'}
                     </button>
                     <Toggle
                       checked={floorAnchor.chatboxEnabled}

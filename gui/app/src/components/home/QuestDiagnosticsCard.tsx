@@ -5,6 +5,7 @@ import {
   BROADCAST_MODE_OPTIONS,
   STICKY_ONLY_HINT,
   STICKY_ONLY_TIMEOUT_NOTE,
+  chatboxMessageAtom,
   useOperatingMode,
 } from '@/hooks/operating-mode';
 import { useTrackerPresets } from '@/hooks/presets';
@@ -120,6 +121,7 @@ export function QuestDiagnosticsCard() {
   const { activePreset } = useTrackerPresets();
   const [calibrating, setCalibrating] = useState(false);
   const [chatboxSent, setChatboxSent] = useState(false);
+  const hasChatboxMessage = useAtomValue(chatboxMessageAtom) !== '';
 
   const handleSendChatbox = () => {
     setChatboxSent(true);
@@ -468,10 +470,18 @@ export function QuestDiagnosticsCard() {
                       <button
                         type="button"
                         onClick={handleSendChatbox}
-                        className={chatboxSent ? sentButton : ghostButton}
-                        title="Broadcast current tracker battery levels into VRChat chatbox now"
+                        disabled={!hasChatboxMessage}
+                        className={classNames(
+                          chatboxSent ? sentButton : ghostButton,
+                          'disabled:cursor-not-allowed disabled:opacity-50'
+                        )}
+                        title="Send the current chatbox message into VRChat now"
                       >
-                        {chatboxSent ? '✓ Sent' : 'Send now'}
+                        {!hasChatboxMessage
+                          ? 'Nothing to send'
+                          : chatboxSent
+                            ? '✓ Sent'
+                            : 'Send now'}
                       </button>
                     </SettingRow>
                   )}

@@ -12,6 +12,11 @@ import {
   migrateChatboxFlags,
 } from '@/utils/broadcast-mode';
 import { ForcedSkeletonHeightT } from '@/utils/skeleton-height';
+import {
+  PendingSettings,
+  clearPendingSettings,
+  isRecent,
+} from '@/utils/settings-session';
 
 export type { BroadcastMode } from '@/utils/broadcast-mode';
 export {
@@ -89,6 +94,15 @@ questStateStorage.getItem = (key, initialValue) => {
   return { ...saved, ...migrated };
 };
 
+/**
+ * True once the current connection's settings reply has been applied. Until then the saved
+ * battery flag may be stale (a restarted server turns it off), so nothing goes to the chatbox.
+ */
+export const chatboxSyncedAtom = atom(false);
+
+/** The combined chatbox message right now, kept by ChatboxDropdown; '' when there is nothing to send. */
+export const chatboxMessageAtom = atom('');
+
 /** Bumped to send the current chatbox message now (Test Broadcast); ChatboxDropdown sends it. */
 export const chatboxSendNowAtom = atom(0);
 
@@ -122,19 +136,10 @@ type ToggleChanges = {
   skatingCorrection?: boolean;
 };
 
-// Shared by every component using useOperatingMode. Each one hears every SettingsResponse, so a change
-// one of them is waiting on has to be visible to all of them, or the others refill the panel with the old value.
-const pending = {
-  // The server replaces every model toggle named in a request and treats the
-  // ones left out as off. To change one toggle, read the server's current set
-  // and send it back with only that toggle altered.
-  toggles: null as ToggleChanges | null,
-  // When each value was last changed here. A response to a request sent just before that change still
-  // carries the old value, and must not refill the panel with it.
-  // ponytail: a time window, not request tracking; a server slower than this can still flick a value back.
-  changedAt: {} as Partial<Record<keyof QuestStandaloneState, number>>,
+const pending: PendingSettings<keyof QuestStandaloneState, ToggleChanges> = {
+  toggles: null,
+  changedAt: {},
 };
-const RECENT_MS = 2000;
 
 // The bones feed only runs while something needs it. Ask for it, take the next update (or what is
 // there after 2 s), then let it stop again.
@@ -151,13 +156,12 @@ function nextBones(store: ReturnType<typeof createStore>): Promise<BoneT[]> {
     const timer = setTimeout(done, 2000);
   });
 }
-const recent = (key: keyof QuestStandaloneState) =>
-  Date.now() - (pending.changedAt[key] ?? 0) < RECENT_MS;
+const recent = (key: keyof QuestStandaloneState) => isRecent(pending, key);
 
 export function useOperatingMode() {
   const [mode, setMode] = useAtom(operatingModeAtom);
   const [state, setState] = useAtom(questStandaloneStateAtom);
-  const { sendRPCPacket, useRPCPacket } = useWebsocketAPI();
+  const { sendRPCPacket, useRPCPacket, isConnected } = useWebsocketAPI();
   // Read bones on demand. Subscribing here would re-render every consumer of
   // this hook on each bone update (~30 Hz) although bones are only needed
   // when the floor is calibrated.
@@ -199,8 +203,13 @@ export function useOperatingMode() {
   );
 
   useEffect(() => {
-    sendRPCPacket(RpcMessage.SettingsRequest, new SettingsRequestT());
-  }, []);
+    if (isConnected) {
+      sendRPCPacket(RpcMessage.SettingsRequest, new SettingsRequestT());
+      return;
+    }
+    clearPendingSettings(pending);
+    store.set(chatboxSyncedAtom, false);
+  }, [isConnected]);
 
   useRPCPacket(RpcMessage.SettingsResponse, (settings: SettingsResponseT) => {
     const model = settings.modelSettings;
@@ -244,8 +253,11 @@ export function useOperatingMode() {
       recent,
       legacyBatteryOff
     );
-    if (skeleton) legacyBatteryOff = false;
     setState(next);
+    if (skeleton) {
+      legacyBatteryOff = false;
+      store.set(chatboxSyncedAtom, true);
+    }
     if (turnBatteryOff) syncToServer({ chatboxEnabled: false });
   });
 

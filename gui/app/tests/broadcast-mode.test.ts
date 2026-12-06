@@ -8,6 +8,7 @@ import {
   broadcastModeToFlags,
   broadcastModeUpdates,
   buildChatboxMessage,
+  fitBatteryEntries,
   mergeChatboxReply,
   migrateChatboxFlags,
   type BroadcastMode,
@@ -15,6 +16,11 @@ import {
   type ChatboxFlags,
 } from '../src/utils/broadcast-mode.ts';
 import { ForcedSkeletonHeightT } from '../src/utils/skeleton-height.ts';
+import {
+  clearPendingSettings,
+  isRecent,
+  type PendingSettings,
+} from '../src/utils/settings-session.ts';
 
 const notRecent = () => false;
 const recentOnly =
@@ -50,8 +56,8 @@ test('picking a mode never turns battery on; Full body turns it off', () => {
   assert.equal('chatboxEnabled' in broadcastModeUpdates('sticky_only'), false);
 });
 
-const batteryLine = (compact: boolean) =>
-  compact ? '🔋 Ches:87% LKne:100%' : '🔋 Chest:87% L-Knee:100%';
+const batteryEntries = (compact: boolean) =>
+  compact ? ['Ches:87%', 'LKne:100%'] : ['Chest:87%', 'L-Knee:100%'];
 
 test('chatbox message has no battery text while Battery in chatbox is off', () => {
   for (const mode of ['full_body_sticky', 'sticky_only'] as const) {
@@ -59,7 +65,7 @@ test('chatbox message has no battery text while Battery in chatbox is off', () =
       mode,
       batteryEnabled: false,
       stickyText: 'brb',
-      batteryLine,
+      batteryEntries,
     });
     assert.equal(msg, 'brb');
   }
@@ -67,7 +73,7 @@ test('chatbox message has no battery text while Battery in chatbox is off', () =
     buildChatboxMessage({
       mode: 'full_body_sticky',
       batteryEnabled: false,
-      batteryLine,
+      batteryEntries,
     }),
     ''
   );
@@ -79,7 +85,7 @@ test('chatbox message carries the battery line when the toggle is on', () => {
       mode: 'full_body_sticky',
       batteryEnabled: true,
       stickyText: 'brb',
-      batteryLine,
+      batteryEntries,
     }),
     'brb\n🔋 Chest:87% L-Knee:100%'
   );
@@ -91,7 +97,7 @@ test('battery never goes out in Full body or Sticky note only', () => {
       mode,
       batteryEnabled: true,
       bpmText: '♥ 80',
-      batteryLine,
+      batteryEntries,
     });
     assert.ok(!msg.includes('🔋'));
     assert.ok(!msg.includes('♥'));
@@ -104,7 +110,7 @@ test('a long sticky note keeps whole battery entries or drops the line', () => {
       mode: 'full_body_sticky',
       batteryEnabled: true,
       stickyText: sticky,
-      batteryLine,
+      batteryEntries,
     });
   // Room for the compact line only.
   assert.equal(fits('x'.repeat(122)), `${'x'.repeat(122)}\n🔋 Ches:87% LKne:100%`);
@@ -267,4 +273,54 @@ test('skeleton height still carries a message and zero floor', () => {
   const read = packAndRead({ chatboxMessage: 'hi', floorHeight: 0 });
   assert.equal(read.chatboxMessage(), 'hi');
   assert.equal(read.floorHeight(), 0);
+});
+
+test('a tracker name with a space is never split', () => {
+  // 137-char sticky note leaves 6 characters: "🔋 IMU" would fit, "🔋 IMU 1:87%" does not.
+  const msg = buildChatboxMessage({
+    mode: 'full_body_sticky',
+    batteryEnabled: true,
+    stickyText: 'x'.repeat(137),
+    batteryEntries: () => ['IMU 1:87%'],
+  });
+  assert.equal(msg, 'x'.repeat(137));
+  assert.equal(fitBatteryEntries(['IMU 1:87%', 'IMU 2:90%'], 13), '🔋 IMU 1:87%');
+  assert.equal(fitBatteryEntries(['IMU 1:87%'], 11), '');
+  assert.equal(fitBatteryEntries([], 144), '');
+});
+
+test('after a reconnect the server off value wins over a pending local change', () => {
+  const pending: PendingSettings<keyof ChatboxFlags, never> = {
+    toggles: null,
+    changedAt: { chatboxEnabled: Date.now() },
+  };
+  const recent = (key: keyof ChatboxFlags) => isRecent(pending, key);
+  const saved = {
+    ...CHATBOX_DEFAULTS,
+    chatboxEnabled: true,
+    chatboxBroadcastEnabled: true,
+  };
+  // Still connected: the fresh local change is kept.
+  assert.equal(mergeChatboxReply(saved, {}, recent, false).next.chatboxEnabled, true);
+  // Disconnected: pending changes are dropped, and the restarted server's off value wins.
+  clearPendingSettings(pending);
+  assert.equal(mergeChatboxReply(saved, {}, recent, false).next.chatboxEnabled, false);
+});
+
+test('battery stays out until the current connection has replied', () => {
+  const saved = {
+    ...CHATBOX_DEFAULTS,
+    chatboxEnabled: true,
+    chatboxBroadcastEnabled: true,
+  };
+  // ChatboxDropdown passes `synced && chatboxEnabled`.
+  const message = (synced: boolean) =>
+    buildChatboxMessage({
+      mode: broadcastModeFromFlags(saved),
+      batteryEnabled: synced && saved.chatboxEnabled,
+      stickyText: 'brb',
+      batteryEntries,
+    });
+  assert.equal(message(false), 'brb');
+  assert.equal(message(true), 'brb\n🔋 Chest:87% L-Knee:100%');
 });

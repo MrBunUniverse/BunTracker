@@ -19,7 +19,7 @@ import {
 import { useConfig } from '@/hooks/config';
 import { useWebsocketAPI } from '@/hooks/websocket-api';
 import classNames from 'classnames';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { isEqual } from '@react-hookz/deep-equal';
 import { flatTrackersAtom } from '@/store/app-store';
@@ -30,7 +30,9 @@ import {
   BROADCAST_MODE_OPTIONS,
   STICKY_ONLY_HINT,
   STICKY_ONLY_TIMEOUT_NOTE,
+  chatboxMessageAtom,
   chatboxSendNowAtom,
+  chatboxSyncedAtom,
   useOperatingMode,
 } from '@/hooks/operating-mode';
 import { StatusBarTile } from '@/components/shell/StatusBarTile';
@@ -408,16 +410,15 @@ export function ChatboxDropdown({
   // The home screen shows sample trackers in demo mode when none are
   // connected. Those are for looking at the interface only and must never be
   // announced to other players.
-  const getBatterySummaryText = useCallback(
+  const getBatteryEntries = useCallback(
     (compact = false) => {
-      if (showingDemoTrackers) return '';
-      const activeTrackers = trackerSummaries.filter((t) => t.isConnected);
-      if (activeTrackers.length === 0) return '';
-      const parts = activeTrackers.map((t) => {
-        const shortName = getShortTrackerName(t.name, t.bodyPart, compact);
-        return `${shortName}:${t.displayBattery}`;
-      });
-      return `🔋 ${parts.join(' ')}`;
+      if (showingDemoTrackers) return [];
+      return trackerSummaries
+        .filter((t) => t.isConnected)
+        .map(
+          (t) =>
+            `${getShortTrackerName(t.name, t.bodyPart, compact)}:${t.displayBattery}`
+        );
     },
     [trackerSummaries, showingDemoTrackers]
   );
@@ -450,11 +451,13 @@ export function ChatboxDropdown({
   }, [electron, needsMusicPoll]);
 
   // Combined chatbox broadcast message generator
+  const chatboxSynced = useAtomValue(chatboxSyncedAtom);
   const getCombinedBroadcastMessage = useCallback(
     () =>
       buildChatboxMessage({
         mode: broadcastMode,
-        batteryEnabled: floorAnchor.chatboxEnabled,
+        // The saved flag is stale until this connection's settings arrive.
+        batteryEnabled: chatboxSynced && floorAnchor.chatboxEnabled,
         stickyText: floorAnchor.chatboxCustomPinnedEnabled
           ? floorAnchor.chatboxCustomPinnedText?.trim()
           : '',
@@ -473,10 +476,11 @@ export function ChatboxDropdown({
           fakeBpm.enabled && fakeBpm.formattedBpmText
             ? HEART_STYLES[heartStyle].format(fakeBpm.currentBpm)
             : '',
-        batteryLine: getBatterySummaryText,
+        batteryEntries: getBatteryEntries,
       }),
     [
       broadcastMode,
+      chatboxSynced,
       floorAnchor.chatboxEnabled,
       floorAnchor.chatboxCustomPinnedEnabled,
       floorAnchor.chatboxAppleMusicEnabled,
@@ -492,7 +496,7 @@ export function ChatboxDropdown({
       appleMusicInfo.artist,
       appleMusicInfo.pos,
       appleMusicInfo.dur,
-      getBatterySummaryText,
+      getBatteryEntries,
     ]
   );
 
@@ -505,6 +509,15 @@ export function ChatboxDropdown({
     (floorAnchor.chatboxCustomPinnedEnabled ||
       floorAnchor.chatboxAppleMusicEnabled ||
       (!isStickyOnly && (floorAnchor.chatboxEnabled || fakeBpm.enabled)));
+  // Nothing is sent until this connection's settings reply is in.
+  const canSend = isBroadcastingActive && chatboxSynced;
+
+  // Shared with the Test Broadcast buttons, so they can tell when there is nothing to send.
+  const combinedMessage = chatboxSynced ? getCombinedBroadcastMessage() : '';
+  const setChatboxMessage = useSetAtom(chatboxMessageAtom);
+  useEffect(() => {
+    setChatboxMessage(combinedMessage);
+  }, [combinedMessage, setChatboxMessage]);
 
   const openPanel = useCallback(() => {
     if (panelExitTimerRef.current !== null) {
@@ -542,7 +555,7 @@ export function ChatboxDropdown({
 
   // Single unified periodic broadcaster
   useEffect(() => {
-    if (!isBroadcastingActive) {
+    if (!canSend) {
       lastBroadcastMsgRef.current = '';
       return;
     }
@@ -559,19 +572,19 @@ export function ChatboxDropdown({
     // Like a watch: a steady update every 5 s. VRChat rate-limits faster chat updates.
     const timer = setInterval(broadcast, 5000);
     return () => clearInterval(timer);
-  }, [isBroadcastingActive, sendChatboxCustomMessage]);
+  }, [canSend, sendChatboxCustomMessage]);
 
   // Send at once only for changes people notice (new song, pause, pinned text). Heart rate,
   // song progress and battery wait for the next 5 s update instead of spamming the chat.
   useEffect(() => {
-    if (!isBroadcastingActive) return;
+    if (!canSend) return;
     const msg = broadcastMsgGetterRef.current();
     if (msg && msg !== lastBroadcastMsgRef.current) {
       sendChatboxCustomMessage(msg);
       lastBroadcastMsgRef.current = msg;
     }
   }, [
-    isBroadcastingActive,
+    canSend,
     floorAnchor.chatboxCustomPinnedText,
     appleMusicInfo.track,
     appleMusicInfo.playing,
@@ -584,12 +597,13 @@ export function ChatboxDropdown({
   useEffect(() => {
     if (sendNowCount === seenSendNowRef.current) return;
     seenSendNowRef.current = sendNowCount;
+    if (!chatboxSynced) return;
     const msg = broadcastMsgGetterRef.current();
     if (msg) {
       sendChatboxCustomMessage(msg);
       lastBroadcastMsgRef.current = msg;
     }
-  }, [sendNowCount, sendChatboxCustomMessage]);
+  }, [sendNowCount, chatboxSynced, sendChatboxCustomMessage]);
 
   // Close when clicking outside
   useEffect(() => {
