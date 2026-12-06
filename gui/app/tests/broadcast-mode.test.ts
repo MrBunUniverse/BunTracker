@@ -16,11 +16,6 @@ import {
   type ChatboxFlags,
 } from '../src/utils/broadcast-mode.ts';
 import { ForcedSkeletonHeightT } from '../src/utils/skeleton-height.ts';
-import {
-  clearPendingSettings,
-  isRecent,
-  type PendingSettings,
-} from '../src/utils/settings-session.ts';
 
 const notRecent = () => false;
 const recentOnly =
@@ -287,24 +282,6 @@ test('a tracker name with a space is never split', () => {
   assert.equal(fitBatteryEntries(['IMU 1:87%', 'IMU 2:90%'], 13), '🔋 IMU 1:87%');
   assert.equal(fitBatteryEntries(['IMU 1:87%'], 11), '');
   assert.equal(fitBatteryEntries([], 144), '');
-});
-
-test('after a reconnect the server off value wins over a pending local change', () => {
-  const pending: PendingSettings<keyof ChatboxFlags, never> = {
-    toggles: null,
-    changedAt: { chatboxEnabled: Date.now() },
-  };
-  const recent = (key: keyof ChatboxFlags) => isRecent(pending, key);
-  const saved = {
-    ...CHATBOX_DEFAULTS,
-    chatboxEnabled: true,
-    chatboxBroadcastEnabled: true,
-  };
-  // Still connected: the fresh local change is kept.
-  assert.equal(mergeChatboxReply(saved, {}, recent, false).next.chatboxEnabled, true);
-  // Disconnected: pending changes are dropped, and the restarted server's off value wins.
-  clearPendingSettings(pending);
-  assert.equal(mergeChatboxReply(saved, {}, recent, false).next.chatboxEnabled, false);
 });
 
 test('battery stays out until the current connection has replied', () => {

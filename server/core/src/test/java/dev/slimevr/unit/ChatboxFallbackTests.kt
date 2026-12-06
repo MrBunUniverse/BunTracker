@@ -2,7 +2,7 @@ package dev.slimevr.unit
 
 import dev.slimevr.osc.CHATBOX_MAX_LENGTH
 import dev.slimevr.osc.fitChatboxEntries
-import dev.slimevr.osc.isGuiChatboxIdle
+import dev.slimevr.osc.isChatboxFallbackDue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -27,13 +27,15 @@ class ChatboxFallbackTests {
 	}
 
 	@Test
-	fun fallbackWaitsAWholeIntervalAfterTheLastGuiSend() {
+	fun suppressedCheckDoesNotDelayFallbackBeyondTheLastGuiSendPlusInterval() {
 		val intervalMs = 30_000L
-		assertTrue(isGuiChatboxIdle(5L, null, intervalMs))
-		val last = 1_000_000_000L
-		assertFalse(isGuiChatboxIdle(last + 29_000_000_000L, last, intervalMs))
-		assertTrue(isGuiChatboxIdle(last + 31_000_000_000L, last, intervalMs))
-		// nanoTime may be negative; only the difference matters.
-		assertFalse(isGuiChatboxIdle(-5_000_000_000L, -10_000_000_000L, intervalMs))
+		val lastBattery = -40_000_000_000L
+		val lastGui = -10_000_000_000L
+		val fallbackDue = 20_000_000_000L
+		assertTrue(isChatboxFallbackDue(5L, null, null, intervalMs))
+		assertFalse(isChatboxFallbackDue(-5_000_000_000L, lastBattery, lastGui, intervalMs))
+		assertFalse(isChatboxFallbackDue(fallbackDue - 1, lastBattery, lastGui, intervalMs))
+		assertTrue(isChatboxFallbackDue(fallbackDue, lastBattery, lastGui, intervalMs))
+		assertFalse(isChatboxFallbackDue(fallbackDue + 1, fallbackDue, lastGui, intervalMs))
 	}
 }

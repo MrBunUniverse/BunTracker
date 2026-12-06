@@ -87,14 +87,14 @@ class VRCOSCHandler(
 	private var timeAtLastReceivedRotationOffset = System.currentTimeMillis()
 	private var fpsTimer: NanoTimer? = null
 	private var vrcOscQueryHandler: VRCOSCQueryHandler? = null
-	private var lastChatboxSendTime: Long = 0
 	private var lastChatboxAlertTime: Long = 0
 
 	// When the GUI last sent its combined chatbox message (sticky, music, heart rate, battery).
 	// While it keeps sending, the GUI is the periodic sender and the battery-only status below
 	// stays quiet so it never replaces that message.
-	// Guarded by senderLock, monotonic (System.nanoTime); null until the GUI sends.
+	// Both timestamps are guarded by senderLock and measured with System.nanoTime().
 	private var lastGuiChatboxNanos: Long? = null
+	private var lastBatteryStatusNanos: Long? = null
 	private val recoveryNotifications = mutableMapOf<Int, Pair<Boolean, Long>>()
 
 	init {
@@ -854,8 +854,10 @@ class VRCOSCHandler(
 		if (!questConfig.chatboxEnabled || questConfig.chatboxOnlyMode) return
 		val msg = buildBatteryStatusMessage()
 		if (msg.isNotBlank()) {
-			sendChatboxMessage(msg, playSound = false)
-			lastChatboxSendTime = System.currentTimeMillis()
+			synchronized(senderLock) {
+				sendChatboxMessage(msg, playSound = false)
+				lastBatteryStatusNanos = System.nanoTime()
+			}
 		}
 	}
 
@@ -879,25 +881,23 @@ class VRCOSCHandler(
 			}
 			if (lowBatteryList.isNotEmpty()) {
 				lastChatboxAlertTime = now
-				lastChatboxSendTime = now
 				val alertMsg = fitChatboxEntries("⚠️ Low Batt: ", lowBatteryList, ", ")
-				if (alertMsg != null) sendChatboxMessage(alertMsg, playSound = true)
+				synchronized(senderLock) {
+					lastBatteryStatusNanos = System.nanoTime()
+					if (alertMsg != null) sendChatboxMessage(alertMsg, playSound = true)
+				}
 				return
 			}
 		}
 
-		// Periodic battery status, only while the GUI is not sending its combined message
-		if (now - lastChatboxSendTime > intervalMs) {
-			lastChatboxSendTime = now
-			// Checked and sent under the GUI send's lock, so a GUI message that just resumed is
-			// never overwritten by this battery-only one.
-			synchronized(senderLock) {
-				if (isGuiChatboxIdle(System.nanoTime(), lastGuiChatboxNanos, intervalMs)) {
-					val statusMsg = buildBatteryStatusMessage()
-					if (statusMsg.isNotBlank()) {
-						sendChatboxMessage(statusMsg, playSound = false)
-					}
-				}
+		// Suppression leaves the battery timer alone, so fallback is due one interval after
+		// the last GUI send. Check and send under the same lock as the GUI.
+		synchronized(senderLock) {
+			val nowNanos = System.nanoTime()
+			if (isChatboxFallbackDue(nowNanos, lastBatteryStatusNanos, lastGuiChatboxNanos, intervalMs)) {
+				lastBatteryStatusNanos = nowNanos
+				val statusMsg = buildBatteryStatusMessage()
+				if (statusMsg.isNotBlank()) sendChatboxMessage(statusMsg, playSound = false)
 			}
 		}
 	}
@@ -1020,6 +1020,13 @@ internal fun fitChatboxEntries(
 	return text
 }
 
-/** True when the GUI has not sent a chatbox message for a whole interval (monotonic nanos). */
-internal fun isGuiChatboxIdle(nowNanos: Long, lastGuiNanos: Long?, intervalMs: Long): Boolean =
-	lastGuiNanos == null || nowNanos - lastGuiNanos > intervalMs * 1_000_000L
+internal fun isChatboxFallbackDue(
+	nowNanos: Long,
+	lastBatteryNanos: Long?,
+	lastGuiNanos: Long?,
+	intervalMs: Long,
+): Boolean {
+	val intervalNanos = intervalMs * 1_000_000L
+	return (lastBatteryNanos == null || nowNanos - lastBatteryNanos >= intervalNanos) &&
+		(lastGuiNanos == null || nowNanos - lastGuiNanos >= intervalNanos)
+}

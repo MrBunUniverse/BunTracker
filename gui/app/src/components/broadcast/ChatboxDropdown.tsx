@@ -6,6 +6,7 @@ import {
   useCallback,
   FormEvent,
 } from 'react';
+import { Localized } from '@fluent/react';
 import {
   RpcMessage,
   ChangeSettingsRequestT,
@@ -32,7 +33,7 @@ import {
   STICKY_ONLY_TIMEOUT_NOTE,
   chatboxMessageAtom,
   chatboxSendNowAtom,
-  chatboxSyncedAtom,
+  useChatboxSettingsStatus,
   useOperatingMode,
 } from '@/hooks/operating-mode';
 import { StatusBarTile } from '@/components/shell/StatusBarTile';
@@ -451,7 +452,8 @@ export function ChatboxDropdown({
   }, [electron, needsMusicPoll]);
 
   // Combined chatbox broadcast message generator
-  const chatboxSynced = useAtomValue(chatboxSyncedAtom);
+  const settingsStatus = useChatboxSettingsStatus();
+  const chatboxSynced = settingsStatus === 'ready';
   const getCombinedBroadcastMessage = useCallback(
     () =>
       buildChatboxMessage({
@@ -562,8 +564,7 @@ export function ChatboxDropdown({
 
     const broadcast = () => {
       const msg = broadcastMsgGetterRef.current();
-      if (msg) {
-        sendChatboxCustomMessage(msg);
+      if (msg && sendChatboxCustomMessage(msg)) {
         lastBroadcastMsgRef.current = msg;
       }
     };
@@ -579,8 +580,11 @@ export function ChatboxDropdown({
   useEffect(() => {
     if (!canSend) return;
     const msg = broadcastMsgGetterRef.current();
-    if (msg && msg !== lastBroadcastMsgRef.current) {
-      sendChatboxCustomMessage(msg);
+    if (
+      msg &&
+      msg !== lastBroadcastMsgRef.current &&
+      sendChatboxCustomMessage(msg)
+    ) {
       lastBroadcastMsgRef.current = msg;
     }
   }, [
@@ -599,8 +603,7 @@ export function ChatboxDropdown({
     seenSendNowRef.current = sendNowCount;
     if (!chatboxSynced) return;
     const msg = broadcastMsgGetterRef.current();
-    if (msg) {
-      sendChatboxCustomMessage(msg);
+    if (msg && sendChatboxCustomMessage(msg)) {
       lastBroadcastMsgRef.current = msg;
     }
   }, [sendNowCount, chatboxSynced, sendChatboxCustomMessage]);
@@ -643,9 +646,7 @@ export function ChatboxDropdown({
 
   const handleSendMessage = (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (!isChatboxActive || !message.trim()) return;
-
-    sendChatboxCustomMessage(message.trim());
+    if (!isChatboxActive || !sendChatboxCustomMessage(message)) return;
     setMessage('');
     setSentMessageFeedback(true);
     setTimeout(() => {
@@ -917,18 +918,31 @@ export function ChatboxDropdown({
                 <div className="chatbox-hero-bubble flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-ui-2xs text-background-30">
                     <span>Preview</span>
-                    <span className="tnum">
-                      {(getCombinedBroadcastMessage() || '').length}/144
-                    </span>
+                    <span className="tnum">{combinedMessage.length}/144</span>
                   </div>
                   <div className="flex min-h-[40px] items-center whitespace-pre-wrap break-words font-mono text-ui-xs text-background-10">
-                    {!isChatboxActive ? (
+                    {!chatboxSynced ? (
+                      <span
+                        role="status"
+                        className="font-sans text-ui-2xs text-background-30"
+                      >
+                        {settingsStatus === 'failed' ? (
+                          <Localized id="broadcast-settings-sync-failed">
+                            <span>Couldn't sync settings with the server.</span>
+                          </Localized>
+                        ) : (
+                          <Localized id="broadcast-settings-sync-waiting">
+                            <span>Syncing settings with the server…</span>
+                          </Localized>
+                        )}
+                      </span>
+                    ) : !isChatboxActive ? (
                       <span className="font-sans text-ui-2xs italic text-background-30">
                         Chatbox is off in Full body mode. Switch to Full body +
                         Sticky note or Sticky note only to broadcast.
                       </span>
                     ) : (
-                      getCombinedBroadcastMessage() || (
+                      combinedMessage || (
                         <span className="font-sans text-ui-2xs italic text-background-30">
                           {isStickyOnly
                             ? 'Nothing is being broadcast. Switch on Sticky or Music.'
@@ -1154,7 +1168,7 @@ export function ChatboxDropdown({
                   type="text"
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  disabled={!isChatboxActive}
+                  disabled={!isChatboxActive || !chatboxSynced}
                   placeholder={
                     isChatboxActive
                       ? 'Send a message in VRChat...'
@@ -1168,7 +1182,9 @@ export function ChatboxDropdown({
                 />
                 <button
                   type="submit"
-                  disabled={!isChatboxActive || !message.trim()}
+                  disabled={
+                    !isChatboxActive || !chatboxSynced || !message.trim()
+                  }
                   className={classNames(
                     primaryButton,
                     'shrink-0 disabled:cursor-not-allowed disabled:bg-background-10/[0.1] disabled:text-background-10/40',
