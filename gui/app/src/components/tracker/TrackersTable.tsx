@@ -192,6 +192,7 @@ function Row({
   clickedTracker,
   gridTemplateColumns,
   showType,
+  showBattery,
   showTemp,
   showTps,
   showRot,
@@ -201,6 +202,7 @@ function Row({
   clickedTracker: (tracker: TrackerDataT) => void;
   gridTemplateColumns: string;
   showType: boolean;
+  showBattery: boolean;
   showTemp: boolean;
   showTps: boolean;
   showRot: boolean;
@@ -279,15 +281,17 @@ function Row({
                 {device?.hardwareInfo?.manufacturer || '--'}
               </span>
             </Cell>
-            <Cell>
-              <BatteryBar
-                pct={isDisconnected ? null : batteryPct}
-                voltage={
-                  batteryVoltage != null && batteryVoltage > 0
-                    ? `${batteryVoltage.toFixed(2)} V`
-                    : null
-                }
-              />
+            <Cell show={showBattery}>
+              {showBattery && (
+                <BatteryBar
+                  pct={isDisconnected ? null : batteryPct}
+                  voltage={
+                    batteryVoltage != null && batteryVoltage > 0
+                      ? `${batteryVoltage.toFixed(2)} V`
+                      : null
+                  }
+                />
+              )}
             </Cell>
             <Cell>
               <SignalPing
@@ -389,12 +393,14 @@ export function TrackersTable({
   // is open), the detail columns drop out as well, like the cards reflowing, instead of being cut off.
   const { ref: listRef, width } = useElemSize<HTMLDivElement>();
   const preciseRotation = !!config?.devSettings?.preciseRotation;
+  const showBattery = !!config?.showBatteryIndicator;
   const fit = fitColumns(moreInfo ? 0 : width, {
     type: filteredSortedTrackers.some(
       ({ device }) => !!device?.hardwareInfo?.manufacturer
     ),
     temp: filteredSortedTrackers.some(({ tracker }) => !!tracker.temp?.temp),
     preciseRotation,
+    battery: showBattery,
   });
   const { type: showType, temp: showTemp, tps: showTps, rot: showRot } = fit;
 
@@ -402,7 +408,7 @@ export function TrackersTable({
     const cols = [
       'minmax(12rem, 1.6fr)', // Name
       ...(showType ? ['6rem'] : []), // Type
-      '7.5rem', // Battery
+      ...(showBattery ? ['7.5rem'] : []), // Battery
       '6.5rem', // Ping and signal
       ...(showTps ? ['3.5rem'] : []), // TPS
       ...(showRot ? [preciseRotation ? '9rem' : '7rem'] : []), // Rotation
@@ -417,7 +423,15 @@ export function TrackersTable({
     }
 
     return cols.join(' ');
-  }, [preciseRotation, moreInfo, showType, showTemp, showTps, showRot]);
+  }, [
+    preciseRotation,
+    moreInfo,
+    showType,
+    showBattery,
+    showTemp,
+    showTps,
+    showRot,
+  ]);
 
   return (
     <div ref={listRef} className="tracker-list w-full overflow-x-auto p-2">
@@ -428,7 +442,7 @@ export function TrackersTable({
         >
           <Header name={'tracker-table-column-name'} first />
           <Header name={'tracker-table-column-type'} show={showType} />
-          <Header name={'tracker-table-column-battery'} />
+          <Header name={'tracker-table-column-battery'} show={showBattery} />
           <Header name={'tracker-table-column-ping'} />
           <Header name={'tracker-table-column-tps'} show={showTps} />
           <Header name={'tracker-table-column-rotation'} show={showRot} />
@@ -467,6 +481,7 @@ export function TrackersTable({
                 highlightedTrackers={highlightedTrackers}
                 gridTemplateColumns={gridTemplateColumns}
                 showType={showType}
+                showBattery={showBattery}
                 showTemp={showTemp}
                 showTps={showTps}
                 showRot={showRot}

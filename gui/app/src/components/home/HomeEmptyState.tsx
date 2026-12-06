@@ -220,10 +220,12 @@ export function ClaudeTrackerWindowCard({
           </h3>
           <SignalPing rssi={rssi} ping={ping} disconnected={isDisconnected} />
         </div>
-        <BatteryBar
-          pct={isDisconnected ? null : batteryPct}
-          voltage={voltageText}
-        />
+        {config?.showBatteryIndicator && (
+          <BatteryBar
+            pct={isDisconnected ? null : batteryPct}
+            voltage={voltageText}
+          />
+        )}
       </div>
       {/* Motion rim: lit from the top centre, wider and further down the sides as --motion-level rises. */}
       <span

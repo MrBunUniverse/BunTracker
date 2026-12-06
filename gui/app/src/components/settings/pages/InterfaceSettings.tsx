@@ -23,6 +23,7 @@ interface InterfaceSettingsForm {
   appearance: {
     textSize: number;
     animations: boolean;
+    showBatteryIndicator: boolean;
     fonts: string;
   };
   behavior: {
@@ -53,6 +54,8 @@ export function InterfaceSettings() {
       appearance: {
         textSize: config?.textSize ?? defaultConfig.textSize,
         animations: config?.animations ?? defaultConfig.animations,
+        showBatteryIndicator:
+          config?.showBatteryIndicator ?? defaultConfig.showBatteryIndicator,
         fonts: config?.fonts.join(',') ?? defaultConfig.fonts.join(','),
       },
       notifications: {
@@ -141,6 +144,7 @@ export function InterfaceSettings() {
       fonts: values.appearance.fonts.split(','),
       textSize: values.appearance.textSize,
       animations: values.appearance.animations,
+      showBatteryIndicator: values.appearance.showBatteryIndicator,
 
       performanceMode: values.behavior.performanceMode,
       fastPreviewRefresh: values.behavior.fastPreviewRefresh,
@@ -519,6 +523,30 @@ export function InterfaceSettings() {
                 name="appearance.animations"
                 label={l10n.getString(
                   'settings-interface-appearance-animations-label'
+                )}
+              />
+            </div>
+
+            <Typography variant="section-title">
+              {l10n.getString(
+                'settings-interface-appearance-battery_indicator'
+              )}
+            </Typography>
+            <div className="flex flex-col pt-1 pb-2">
+              <Typography>
+                {l10n.getString(
+                  'settings-interface-appearance-battery_indicator-description'
+                )}
+              </Typography>
+            </div>
+            <div className="settings-grid pb-4">
+              <CheckBox
+                variant="toggle"
+                control={control}
+                outlined
+                name="appearance.showBatteryIndicator"
+                label={l10n.getString(
+                  'settings-interface-appearance-battery_indicator-label'
                 )}
               />
             </div>

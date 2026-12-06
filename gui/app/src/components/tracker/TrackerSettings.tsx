@@ -23,6 +23,7 @@ import {
   TrackerStatus as TrackerStatusEnum,
 } from 'solarxr-protocol';
 import { useDebouncedEffect } from '@/hooks/timeout';
+import { useConfig } from '@/hooks/config';
 import { useTracker, useTrackerFromId } from '@/hooks/tracker';
 import { useWebsocketAPI } from '@/hooks/websocket-api';
 import {
@@ -135,6 +136,7 @@ function TrackerHero({
   device?: DeviceDataT;
 }) {
   const { l10n } = useLocalization();
+  const { config } = useConfig();
   const { useName } = useTracker(tracker);
   // Status is shown by the pill, so a name carrying "(Offline)" would say it twice.
   const name = useName().replace(/\s*\(Offline\)/gi, '');
@@ -177,17 +179,19 @@ function TrackerHero({
           offline && 'opacity-60'
         )}
       >
-        <HeroStat label={l10n.getString('tracker-stat-battery')}>
-          <BatteryBar
-            pct={offline ? null : hw?.batteryPctEstimate}
-            voltage={voltage ? `${voltage.toFixed(2)} V` : null}
-          />
-          {!offline && voltage != null && voltage > 0 && (
-            <Typography color="secondary" className="ml-2 tnum">
-              {voltage.toFixed(2)} V
-            </Typography>
-          )}
-        </HeroStat>
+        {config?.showBatteryIndicator && (
+          <HeroStat label={l10n.getString('tracker-stat-battery')}>
+            <BatteryBar
+              pct={offline ? null : hw?.batteryPctEstimate}
+              voltage={voltage ? `${voltage.toFixed(2)} V` : null}
+            />
+            {!offline && voltage != null && voltage > 0 && (
+              <Typography color="secondary" className="ml-2 tnum">
+                {voltage.toFixed(2)} V
+              </Typography>
+            )}
+          </HeroStat>
+        )}
         <HeroStat label={l10n.getString('tracker-stat-signal')}>
           <SignalBars rssi={offline ? null : hw?.rssi} />
           <Typography className="ml-2 tnum">

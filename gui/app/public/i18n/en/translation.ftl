@@ -754,6 +754,9 @@ settings-interface-performance-fast_preview-description = Restores the usual ref
 settings-interface-appearance-animations = Animations
 settings-interface-appearance-animations-description = Plays the water ripple on the welcome screen. Turn this off to keep the background still.
 settings-interface-appearance-animations-label = Play animations
+settings-interface-appearance-battery_indicator = Tracker battery indicator
+settings-interface-appearance-battery_indicator-description = Show battery level indicators on tracker cards, the trackers table, and tracker details.
+settings-interface-appearance-battery_indicator-label = Show tracker battery indicator
 
 ## Notification settings
 settings-interface-notifications = Notifications
