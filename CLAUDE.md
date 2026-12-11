@@ -34,8 +34,8 @@ Role, model chain, effort, and the active mode live in `~/.claude/CLAUDE.md`; th
 | GUI tests | `gui/app/tests/` | Node-based automated suites |
 | Tracking server | `server/core/` | Kotlin tracking, OSC, RPC, configuration |
 | Desktop server | `server/desktop/` | Desktop entry point and packaged JAR |
-| Protocol | `solarxr-protocol/` | Git submodule; FlatBuffers and generated libraries |
-| OpenVR bindings | `bindings-provider/` | Includes the `openvr` submodule |
+| Protocol | `solarxr-protocol/` | Git submodule; FlatBuffers and generated libraries (re-fetch flatbuffers only for protocol regeneration: `git -C solarxr-protocol submodule update --init lib/flatbuffers`) |
+| OpenVR bindings | `bindings-provider/` | `openvr` submodule is not checked out by default; fetch with `git submodule update --init --checkout bindings-provider/openvr` (`--checkout` is required due to `update = none`) |
 | Launcher | `Start Bun Tracker.command` (repo root) | Starts the server, dongle bridge, and Bun Tracker |
 | GUI tools | `tools/gui/` | Theme token check, resource measurement, icon source |
 | Fork notes | `docs/fork/` | `CUSTOM.md` feature inventory, `UPSTREAM.md` merge and rollback workflow, `RELEASING.md` release process |
@@ -59,6 +59,7 @@ Run from the repo root unless noted.
 | Protocol build | `cd solarxr-protocol && pnpm run build` |
 | Theme token check | `python3 tools/gui/check-theme-tokens.py bun` |
 | Doc link check | `pnpm check:docs` |
+| Clean build caches | `pnpm clean` (keeps `server/desktop/build/libs/slimevr.jar`; first build afterwards is slow) |
 
 ## Verification
 
