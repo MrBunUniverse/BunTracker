@@ -20,6 +20,13 @@ serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 url = "2"
 
+# Smaller dev cache; backtraces keep line numbers for our crate.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Size-focused release profile, since binary size is one of the things this spike measures.
 [profile.release]
 codegen-units = 1

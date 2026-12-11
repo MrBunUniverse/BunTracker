@@ -5,3 +5,5 @@
 [submodule "svr-bindings-provider/openvr"]
 	path = bindings-provider/openvr
 	url = https://github.com/ValveSoftware/openvr.git
+	update = none
+	shallow = true
