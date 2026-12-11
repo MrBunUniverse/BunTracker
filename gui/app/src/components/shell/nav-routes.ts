@@ -34,7 +34,7 @@ export const NAV_ROUTES: NavRoute[] = [
     primary: true,
   },
   {
-    to: '/onboarding/body-proportions/scaled',
+    to: '/onboarding/body-proportions/manual',
     match: '/onboarding/body-proportions/*',
     labelId: 'navbar-body_proportions',
     fallback: 'Body Proportions',

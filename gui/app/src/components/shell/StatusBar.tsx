@@ -41,15 +41,14 @@ export function StatusBar() {
         data-topbar-row="up"
         className={classNames(
           'relative z-[65] flex shrink-0 select-none items-center border-t border-[var(--material-border-subtle)] bg-background-80',
-          vr ? 'gap-2 p-2' : 'h-[30px] gap-1 px-2'
+          vr ? 'gap-2 p-2' : 'statusbar-desk h-11 gap-2'
         )}
       >
         <div
           className={classNames(
-            // Items shrink and their trigger text truncates; nothing here may clip (overflow)
-            // or it would clip the popovers too.
-            'flex min-w-0 flex-1 items-center [&>*]:min-w-0 [&>*]:shrink',
-            vr ? 'gap-2' : 'gap-1'
+            // Nothing here may clip (overflow) or WebKit would clip the fixed popovers too.
+            'statusbar-desk__items flex min-w-0 flex-1 items-center',
+            vr ? 'gap-2 [&>*]:min-w-0 [&>*]:shrink' : 'gap-1.5'
           )}
         >
           <StatusCluster />
@@ -58,6 +57,12 @@ export function StatusBar() {
           <DonglePill />
           <RemotePopover />
         </div>
+        {!vr && (
+          <span
+            aria-hidden="true"
+            className="h-5 w-px shrink-0 bg-[var(--material-border-subtle)]"
+          />
+        )}
         <button
           type="button"
           aria-label={label}
@@ -65,10 +70,10 @@ export function StatusBar() {
           onClick={() => setMode(vr ? 'desk' : 'vr')}
           style={{ WebkitAppRegion: 'no-drag' } as any}
           className={classNames(
-            'flex shrink-0 cursor-pointer select-none items-center justify-center border border-[var(--material-border-subtle)] font-medium text-background-10',
+            'statusbar-desk__mode-toggle flex shrink-0 cursor-pointer select-none items-center justify-center border font-medium text-background-10',
             vr
               ? 'h-[60px] w-[72px] flex-col gap-1 rounded-[16px] border-[var(--material-border-subtle)] bg-background-70 px-1 text-[12px] leading-none hover:bg-background-60'
-              : 'h-6 gap-1.5 rounded-md bg-background-10/[0.05] px-2 text-[12px] hover:bg-background-10/[0.1]'
+              : 'h-9 gap-1.5 rounded-[10px] border-[var(--material-border-primary)] bg-background-10/[0.07] px-2.5 text-ui-xs leading-none transition-colors hover:bg-background-10/[0.13] active:bg-background-10/[0.18] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-background-10'
           )}
         >
           {vr ? (
@@ -81,7 +86,7 @@ export function StatusBar() {
               <path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-3l-2-3h-4l-2 3H5a2 2 0 0 1-2-2z" />
             </svg>
           )}
-          <span>
+          <span className={!vr ? 'hidden smol:inline' : undefined}>
             {vr
               ? l10n.getString('statusbar-desk', null, 'Desk')
               : l10n.getString('statusbar-vr', null, 'VR')}

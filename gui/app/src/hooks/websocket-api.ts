@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   DataFeedMessage,
@@ -28,10 +35,15 @@ export type TelemetryReply = {
 
 export interface WebSocketApi {
   isConnected: boolean;
+  connection: WebSocket | null;
+  getConnection: () => WebSocket | null;
   isFirstConnection: boolean;
   timedOut: boolean;
   reconnect: () => void;
-  useRPCPacket: <T>(type: RpcMessage, callback: (packet: T) => void) => void;
+  useRPCPacket: <T>(
+    type: RpcMessage,
+    callback: (packet: T, connection: WebSocket) => void
+  ) => void;
   useDataFeedPacket: <T>(type: DataFeedMessage, callback: (packet: T) => void) => void;
   useTelemetryReply: (callback: (reply: TelemetryReply) => void) => void;
   sendTelemetryRequest: (request: TelemetryRequest) => void;
@@ -46,6 +58,8 @@ export const WebSocketApiContext = createContext<WebSocketApi>(undefined as neve
 export type RPCPacketType = RpcMessageHeaderT['message'];
 export type PubSubPacketType = PubSubHeaderT['u'];
 export type DataFeedPacketType = DataFeedMessageHeaderT['message'];
+
+type ReceivedRPC<T> = { packet: T; connection: WebSocket };
 
 // Calls `callback` for every `type` event on `target`. The latest callback is kept in a ref, so
 // callers passing a new inline function each render don't unsubscribe and resubscribe each time.
@@ -74,7 +88,12 @@ export function useProvideWebsocketApi(): WebSocketApi {
   const datafeedlistenerRef = useRef<EventTarget>(new EventTarget());
   const [isFirstConnection, setFirstConnection] = useState(true);
   const [timedOut, setTimedOut] = useState(false);
-  const [isConnected, setConnected] = useState(false);
+  const [connection, setConnection] = useState<WebSocket | null>(null);
+  const isConnected = connection !== null;
+  const getConnection = useCallback(() => {
+    const socket = webSocketRef.current;
+    return socket?.readyState === WebSocket.OPEN ? socket : null;
+  }, []);
 
   const urlParams = new URLSearchParams(window.location.search);
   const targetIp = urlParams.get('ip') ?? 'localhost';
@@ -87,18 +106,20 @@ export function useProvideWebsocketApi(): WebSocketApi {
     }
   }, 3000);
 
-  const onConnected = () => {
-    if (!webSocketRef.current) return;
+  const onConnected = (event: Event) => {
+    if (event.currentTarget !== webSocketRef.current) return;
     setFirstConnection(false);
     setTimedOut(false);
-    setConnected(true);
+    setConnection(webSocketRef.current);
   };
 
-  const onConnectionClose = () => {
-    setConnected(false);
+  const onConnectionClose = (event: Event) => {
+    if (event.currentTarget === webSocketRef.current) setConnection(null);
   };
 
   const onMessage = (event: MessageEvent) => {
+    const source = webSocketRef.current;
+    if (!source || event.currentTarget !== source) return;
     if (typeof event.data === 'string') {
       try {
         const reply = JSON.parse(event.data);
@@ -126,7 +147,7 @@ export function useProvideWebsocketApi(): WebSocketApi {
     message.rpcMsgs.forEach((rpcHeader) => {
       rpclistenerRef.current?.dispatchEvent(
         new CustomEvent(RpcMessage[rpcHeader.messageType], {
-          detail: rpcHeader.message,
+          detail: { packet: rpcHeader.message, connection: source },
         })
       );
     });
@@ -148,7 +169,7 @@ export function useProvideWebsocketApi(): WebSocketApi {
     });
   };
 
-  const sendRPCPacket = (type: RpcMessage, data: RPCPacketType): void => {
+  const sendRPCPacket = useCallback((type: RpcMessage, data: RPCPacketType): void => {
     if (webSocketRef?.current?.readyState !== WebSocket.OPEN) return;
     const fbb = new Builder(1);
 
@@ -162,7 +183,7 @@ export function useProvideWebsocketApi(): WebSocketApi {
     fbb.finish(message.pack(fbb));
 
     webSocketRef.current.send(fbb.asUint8Array());
-  };
+  }, []);
 
   const sendDataFeedPacket = (
     type: DataFeedMessage,
@@ -218,7 +239,7 @@ export function useProvideWebsocketApi(): WebSocketApi {
     webSocketRef.current.removeEventListener('message', onMessage);
     webSocketRef.current.close();
     webSocketRef.current = null;
-    setConnected(false);
+    setConnection(null);
   };
 
   const reconnect = () => {
@@ -247,13 +268,22 @@ export function useProvideWebsocketApi(): WebSocketApi {
 
   return {
     isConnected,
+    connection,
+    getConnection,
     isFirstConnection,
     timedOut,
     reconnect,
     useDataFeedPacket: <T>(type: DataFeedMessage, callback: (packet: T) => void) =>
       usePacketListener(datafeedlistenerRef.current, DataFeedMessage[type], callback),
-    useRPCPacket: <T>(type: RpcMessage, callback: (packet: T) => void) =>
-      usePacketListener(rpclistenerRef.current, RpcMessage[type], callback),
+    useRPCPacket: <T>(
+      type: RpcMessage,
+      callback: (packet: T, connection: WebSocket) => void
+    ) =>
+      usePacketListener<ReceivedRPC<T>>(
+        rpclistenerRef.current,
+        RpcMessage[type],
+        (event) => callback(event.packet, event.connection)
+      ),
     usePubSubPacket: <T>(type: PubSubUnion, callback: (packet: T) => void) =>
       usePacketListener(pubsublistenerRef.current, PubSubUnion[type], callback),
     useTelemetryReply: (callback) =>

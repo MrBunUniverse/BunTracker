@@ -41,3 +41,32 @@
   [class*='rounded-[16px]'] {
   border-radius: 16px !important;
 }
+
+/*
+ * Align the desk status bar's outer bottom corners with the enclosing window corner.
+ * The footer is 44px tall (with a 1px top border) and holds 36px buttons (~4px vertical
+ * inset); matching the horizontal inset to 4px and deriving the bottom-outer radius from
+ * (window corner radius - inset) keeps the curves concentric at both ends.
+ */
+.statusbar-desk {
+  --statusbar-window-radius: 16px;
+  --statusbar-desk-inset: 4px;
+  --statusbar-outer-corner-radius: calc(
+    var(--statusbar-window-radius) - var(--statusbar-desk-inset)
+  );
+  padding-inline: var(--statusbar-desk-inset);
+}
+
+:root[data-theme]
+  [data-topbar-row='up'].statusbar-desk
+  .statusbar-desk__items
+  > :first-child
+  button[aria-expanded] {
+  border-bottom-left-radius: var(--statusbar-outer-corner-radius) !important;
+}
+
+:root[data-theme]
+  [data-topbar-row='up'][data-topbar-row].statusbar-desk
+  > button.statusbar-desk__mode-toggle {
+  border-bottom-right-radius: var(--statusbar-outer-corner-radius) !important;
+}

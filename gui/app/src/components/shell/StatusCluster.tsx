@@ -121,20 +121,18 @@ export function StatusCluster() {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={`${serverLabel}: ${serverText}. ${modeText}. ${trackersText}. ${l10n.getString('status-cluster-label', null, 'Connection status. Open for details')}`}
+        title={`${serverLabel} ${serverText} · ${modeText}`}
         onClick={() => setOpen((value) => !value)}
         className={classNames(
           'flex items-center font-medium text-background-10 cursor-pointer select-none',
           bar
             ? barTrigger(bar, open)
             : 'h-8 gap-4 rounded-[10px] border border-[var(--material-border-subtle)] px-3 text-ui-xs',
-          bar === 'vr'
+          bar
             ? ''
             : open
               ? 'bg-background-10/[0.08]'
-              : classNames(
-                  !bar && 'bg-background-10/[0.03]',
-                  'hover:bg-background-10/[0.06]'
-                )
+              : 'bg-background-10/[0.03] hover:bg-background-10/[0.06]'
         )}
       >
         {bar === 'vr' ? (
@@ -154,20 +152,25 @@ export function StatusCluster() {
             <StatusDot
               tone={serverTone}
               label={`${serverLabel} ${serverText}`}
+              className={
+                bar === 'desk'
+                  ? '[&>span:last-child]:hidden smol:[&>span:last-child]:inline'
+                  : undefined
+              }
             />
             <StatusDot
               tone={isQuestStandalone ? 'ok' : 'idle'}
               label={modeText}
               className={
                 bar === 'desk'
-                  ? 'min-w-0 [&>span:last-child]:hidden xs:[&>span:last-child]:inline'
+                  ? '[&>span:last-child]:hidden xs:[&>span:last-child]:inline'
                   : 'min-w-0'
               }
             />
             {/* The tracker count lives once, in the Home toolbar; the open panel still lists it. */}
             <svg
-              width="12"
-              height="12"
+              width="14"
+              height="14"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -175,7 +178,10 @@ export function StatusCluster() {
               strokeLinecap="round"
               strokeLinejoin="round"
               aria-hidden="true"
-              className={classNames('text-background-30', open && 'rotate-180')}
+              className={classNames(
+                'shrink-0 text-background-30',
+                open && 'rotate-180'
+              )}
             >
               <polyline points="6 9 12 15 18 9" />
             </svg>

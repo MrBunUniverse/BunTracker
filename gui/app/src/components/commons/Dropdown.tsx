@@ -36,6 +36,10 @@ type DropdownProps = {
   items: DropdownItem[];
   maxHeight?: string | number;
   error?: FieldError;
+  renderValue?: (item: DropdownItem | undefined) => ReactNode;
+  hideChevron?: boolean;
+  triggerClassName?: string;
+  ariaLabel?: string;
 };
 
 function DropdownItem({
@@ -211,6 +215,10 @@ export function DropdownInside({
   value,
   onChange,
   error,
+  renderValue,
+  hideChevron = false,
+  triggerClassName,
+  ariaLabel,
 }: DropdownProps & { value: string; onChange: (value: string) => void }) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -232,10 +240,15 @@ export function DropdownInside({
     block: 'w-full',
   };
 
-  const getShownValue = (value: any) =>
-    value
-      ? (items.find((item) => item.value === value)?.label ?? placeholder)
-      : placeholder;
+  const getShownValue = (value: any) => {
+    const selectedItem = value
+      ? items.find((item) => item.value === value)
+      : undefined;
+    if (renderValue) {
+      return renderValue(selectedItem);
+    }
+    return selectedItem?.label ?? placeholder;
+  };
 
   const ref = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -371,12 +384,16 @@ export function DropdownInside({
       >
         <div
           className={classNames(
-            'flex flex-row justify-between items-center gap-2 pl-3.5 pr-3 py-2 rounded-[12px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-background-30/40 relative border transition-all text-ui-xs shadow-2xs',
+            'flex flex-row items-center rounded-[12px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-background-30/40 relative border transition-all text-ui-xs shadow-2xs',
+            triggerClassName ?? 'justify-between gap-2 pl-3.5 pr-3 py-2',
             variantStyles[variant]
           )}
           tabIndex={0}
           ref={ref}
           aria-controls={`__dropdownList-${name}`}
+          aria-expanded={isOpen}
+          aria-label={ariaLabel}
+          title={ariaLabel}
           aria-activedescendant={
             focusedItem
               ? `__dropdownList-${name}-item-${focusedItem.value}`
@@ -385,13 +402,15 @@ export function DropdownInside({
           role="combobox"
         >
           {getShownValue(value)}
-          <div className="fill-background-10">
-            {direction === 'up' ? (
-              <ArrowUpIcon size={16} />
-            ) : (
-              <ArrowDownIcon size={16} />
-            )}
-          </div>
+          {!hideChevron && (
+            <div className="fill-background-10">
+              {direction === 'up' ? (
+                <ArrowUpIcon size={16} />
+              ) : (
+                <ArrowDownIcon size={16} />
+              )}
+            </div>
+          )}
         </div>
         {error?.message && (
           <div className="text-status-critical">{error.message}</div>

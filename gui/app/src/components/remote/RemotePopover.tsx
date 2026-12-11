@@ -58,13 +58,15 @@ export function RemotePopover() {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? id : undefined}
+        aria-label="Remote"
+        title="Quest StreamCast remote"
         onClick={() => setOpen((value) => !value)}
         className={classNames(
           'flex cursor-pointer select-none items-center',
           bar
             ? barTrigger(bar, open)
             : 'h-8 gap-2 rounded-[10px] border border-[var(--material-border-subtle)] px-3 text-ui-xs font-medium',
-          bar === 'vr'
+          bar
             ? ''
             : open
               ? 'bg-accent-background-20/[0.12] text-accent-background-10'
@@ -79,7 +81,15 @@ export function RemotePopover() {
         ) : (
           <>
             <RemoteIcon width={16} height={16} className="shrink-0" />
-            <span className="truncate">Remote</span>
+            <span
+              className={
+                bar === 'desk'
+                  ? 'hidden xs:inline whitespace-nowrap'
+                  : 'truncate'
+              }
+            >
+              Remote
+            </span>
           </>
         )}
       </button>

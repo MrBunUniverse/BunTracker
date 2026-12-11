@@ -6,6 +6,7 @@ import {
   useCallback,
   FormEvent,
 } from 'react';
+import { Localized } from '@fluent/react';
 import {
   RpcMessage,
   ChangeSettingsRequestT,
@@ -19,16 +20,20 @@ import {
 import { useConfig } from '@/hooks/config';
 import { useWebsocketAPI } from '@/hooks/websocket-api';
 import classNames from 'classnames';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { isEqual } from '@react-hookz/deep-equal';
 import { flatTrackersAtom } from '@/store/app-store';
-import { demoModeAtom, DEMO_TRACKERS_SET } from '@/store/demo-trackers';
+import { DEMO_TRACKERS_SET } from '@/store/demo-trackers';
+import { buildChatboxMessage } from '@/utils/broadcast-mode';
 import { useElectron } from '@/hooks/electron';
 import {
   BROADCAST_MODE_OPTIONS,
   STICKY_ONLY_HINT,
   STICKY_ONLY_TIMEOUT_NOTE,
+  chatboxMessageAtom,
+  chatboxSendNowAtom,
+  useChatboxSettingsStatus,
   useOperatingMode,
 } from '@/hooks/operating-mode';
 import { StatusBarTile } from '@/components/shell/StatusBarTile';
@@ -68,6 +73,19 @@ const ZONE_STYLE = {
   elevated: { label: 'Elevated', className: 'text-status-warning' },
   cardio: { label: 'Cardio', className: 'text-status-critical' },
 } as const;
+
+function broadcastModeBadge(
+  mode: 'full_body' | 'full_body_sticky' | 'sticky_only'
+): string {
+  switch (mode) {
+    case 'full_body':
+      return 'Full body';
+    case 'full_body_sticky':
+      return 'Full body + Sticky';
+    case 'sticky_only':
+      return 'Sticky only';
+  }
+}
 
 /** The big number with a heart beating at that rate, and the last five minutes as a line. */
 function HeartReadout({
@@ -244,36 +262,40 @@ const trackerSummariesAtom = selectAtom(
   (flatTrackers) => ({
     // The sample trackers shown in demo mode must never be announced to other players.
     demo: flatTrackers === DEMO_TRACKERS_SET,
-    trackers: flatTrackers.map(({ tracker, device }) => {
-      const isConnected =
-        tracker.status === TrackerStatusEnum.OK ||
-        tracker.status === TrackerStatusEnum.BUSY;
-      const batteryPct = device?.hardwareStatus?.batteryPctEstimate;
-      const batteryVoltage = device?.hardwareStatus?.batteryVoltage;
+    // Only hardware (IMU) trackers, like the server's own battery message: VMC and other
+    // virtual inputs have no battery and only showed up as "VMC#12:Active".
+    trackers: flatTrackers
+      .filter(({ tracker }) => tracker.info?.isImu)
+      .map(({ tracker, device }) => {
+        const isConnected =
+          tracker.status === TrackerStatusEnum.OK ||
+          tracker.status === TrackerStatusEnum.BUSY;
+        const batteryPct = device?.hardwareStatus?.batteryPctEstimate;
+        const batteryVoltage = device?.hardwareStatus?.batteryVoltage;
 
-      let displayBattery = '—';
-      if (!isConnected) {
-        displayBattery = 'Offline';
-      } else if (batteryPct != null) {
-        displayBattery = `${Math.round(batteryPct)}%`;
-      } else if (batteryVoltage != null && batteryVoltage > 0) {
-        displayBattery = `${batteryVoltage.toFixed(1)}V`;
-      } else {
-        displayBattery = 'Active';
-      }
+        let displayBattery = '—';
+        if (!isConnected) {
+          displayBattery = 'Offline';
+        } else if (batteryPct != null) {
+          displayBattery = `${Math.round(batteryPct)}%`;
+        } else if (batteryVoltage != null && batteryVoltage > 0) {
+          displayBattery = `${batteryVoltage.toFixed(1)}V`;
+        } else {
+          displayBattery = 'Active';
+        }
 
-      return {
-        id: tracker.trackerId?.trackerNum ?? 0,
-        name:
-          tracker.info?.customName?.toString() ||
-          tracker.info?.displayName?.toString() ||
-          'Tracker',
-        bodyPart: tracker.info?.bodyPart,
-        isConnected,
-        batteryPct,
-        displayBattery,
-      };
-    }),
+        return {
+          id: tracker.trackerId?.trackerNum ?? 0,
+          name:
+            tracker.info?.customName?.toString() ||
+            tracker.info?.displayName?.toString() ||
+            'Tracker',
+          bodyPart: tracker.info?.bodyPart,
+          isConnected,
+          batteryPct,
+          displayBattery,
+        };
+      }),
   }),
   isEqual
 );
@@ -360,6 +382,7 @@ export function ChatboxDropdown({
     floorAnchor,
     broadcastMode,
     setBroadcastMode,
+    setChatboxEnabled,
     setChatboxCustomPinnedEnabled,
     setChatboxCustomPinnedText,
     setChatboxAppleMusicEnabled,
@@ -369,7 +392,6 @@ export function ChatboxDropdown({
   const isChatboxActive = broadcastMode !== 'full_body';
   const isStickyOnly = broadcastMode === 'sticky_only';
 
-  const isDemoMode = useAtomValue(demoModeAtom);
   // Re-renders only when a tracker connects, disconnects or its battery changes.
   const { demo: showingDemoTrackers, trackers: trackerSummaries } =
     useAtomValue(trackerSummariesAtom);
@@ -389,16 +411,15 @@ export function ChatboxDropdown({
   // The home screen shows sample trackers in demo mode when none are
   // connected. Those are for looking at the interface only and must never be
   // announced to other players.
-  const getBatterySummaryText = useCallback(
+  const getBatteryEntries = useCallback(
     (compact = false) => {
-      if (showingDemoTrackers) return '';
-      const activeTrackers = trackerSummaries.filter((t) => t.isConnected);
-      if (activeTrackers.length === 0) return '';
-      const parts = activeTrackers.map((t) => {
-        const shortName = getShortTrackerName(t.name, t.bodyPart, compact);
-        return `${shortName}:${t.displayBattery}`;
-      });
-      return `🔋 ${parts.join(' ')}`;
+      if (showingDemoTrackers) return [];
+      return trackerSummaries
+        .filter((t) => t.isConnected)
+        .map(
+          (t) =>
+            `${getShortTrackerName(t.name, t.bodyPart, compact)}:${t.displayBattery}`
+        );
     },
     [trackerSummaries, showingDemoTrackers]
   );
@@ -431,61 +452,38 @@ export function ChatboxDropdown({
   }, [electron, needsMusicPoll]);
 
   // Combined chatbox broadcast message generator
+  const settingsStatus = useChatboxSettingsStatus();
+  const chatboxSynced = settingsStatus === 'ready';
   const getCombinedBroadcastMessage = useCallback(
-    (forceIncludeBattery = false) => {
-      if (!isChatboxActive) return '';
-      const stickyEnabled = floorAnchor.chatboxCustomPinnedEnabled;
-      const musicEnabled = floorAnchor.chatboxAppleMusicEnabled;
-      const batteryEnabled =
-        !isStickyOnly &&
-        (broadcastMode === 'full_body_sticky' || forceIncludeBattery);
-
-      const stickyText = floorAnchor.chatboxCustomPinnedText?.trim();
-      const musicText =
-        appleMusicInfo.playing && appleMusicInfo.formatted
-          ? MUSIC_STYLES[musicStyle].format({
-              track: appleMusicInfo.track,
-              artist: appleMusicInfo.artist,
-              pos: appleMusicInfo.pos,
-              dur: appleMusicInfo.dur,
-            })
-          : '';
-      const bpmText =
-        !isStickyOnly && fakeBpm.enabled && fakeBpm.formattedBpmText
-          ? HEART_STYLES[heartStyle].format(fakeBpm.currentBpm)
-          : '';
-
-      const lines: string[] = [];
-      if (stickyEnabled && stickyText) {
-        lines.push(stickyText);
-      }
-      if (musicEnabled && musicText) {
-        lines.push(musicText);
-      }
-      if (bpmText) {
-        lines.push(bpmText);
-      }
-      if (batteryEnabled) {
-        let battLine = getBatterySummaryText(false);
-        const testCombined = [...lines, battLine].filter(Boolean).join('\n');
-        if (testCombined.length > 140) {
-          battLine = getBatterySummaryText(true);
-        }
-        if (battLine) {
-          lines.push(battLine);
-        }
-      }
-
-      let result = lines.join('\n');
-      if (result.length > 144) {
-        result = result.slice(0, 144);
-      }
-      return result;
-    },
+    () =>
+      buildChatboxMessage({
+        mode: broadcastMode,
+        // The saved flag is stale until this connection's settings arrive.
+        batteryEnabled: chatboxSynced && floorAnchor.chatboxEnabled,
+        stickyText: floorAnchor.chatboxCustomPinnedEnabled
+          ? floorAnchor.chatboxCustomPinnedText?.trim()
+          : '',
+        musicText:
+          floorAnchor.chatboxAppleMusicEnabled &&
+          appleMusicInfo.playing &&
+          appleMusicInfo.formatted
+            ? MUSIC_STYLES[musicStyle].format({
+                track: appleMusicInfo.track,
+                artist: appleMusicInfo.artist,
+                pos: appleMusicInfo.pos,
+                dur: appleMusicInfo.dur,
+              })
+            : '',
+        bpmText:
+          fakeBpm.enabled && fakeBpm.formattedBpmText
+            ? HEART_STYLES[heartStyle].format(fakeBpm.currentBpm)
+            : '',
+        batteryEntries: getBatteryEntries,
+      }),
     [
-      isChatboxActive,
-      isStickyOnly,
       broadcastMode,
+      chatboxSynced,
+      floorAnchor.chatboxEnabled,
       floorAnchor.chatboxCustomPinnedEnabled,
       floorAnchor.chatboxAppleMusicEnabled,
       floorAnchor.chatboxCustomPinnedText,
@@ -500,7 +498,7 @@ export function ChatboxDropdown({
       appleMusicInfo.artist,
       appleMusicInfo.pos,
       appleMusicInfo.dur,
-      getBatterySummaryText,
+      getBatteryEntries,
     ]
   );
 
@@ -512,8 +510,16 @@ export function ChatboxDropdown({
     isChatboxActive &&
     (floorAnchor.chatboxCustomPinnedEnabled ||
       floorAnchor.chatboxAppleMusicEnabled ||
-      broadcastMode === 'full_body_sticky' ||
-      (!isStickyOnly && fakeBpm.enabled));
+      (!isStickyOnly && (floorAnchor.chatboxEnabled || fakeBpm.enabled)));
+  // Nothing is sent until this connection's settings reply is in.
+  const canSend = isBroadcastingActive && chatboxSynced;
+
+  // Shared with the Test Broadcast buttons, so they can tell when there is nothing to send.
+  const combinedMessage = chatboxSynced ? getCombinedBroadcastMessage() : '';
+  const setChatboxMessage = useSetAtom(chatboxMessageAtom);
+  useEffect(() => {
+    setChatboxMessage(combinedMessage);
+  }, [combinedMessage, setChatboxMessage]);
 
   const openPanel = useCallback(() => {
     if (panelExitTimerRef.current !== null) {
@@ -551,15 +557,14 @@ export function ChatboxDropdown({
 
   // Single unified periodic broadcaster
   useEffect(() => {
-    if (!isBroadcastingActive) {
+    if (!canSend) {
       lastBroadcastMsgRef.current = '';
       return;
     }
 
     const broadcast = () => {
       const msg = broadcastMsgGetterRef.current();
-      if (msg) {
-        sendChatboxCustomMessage(msg);
+      if (msg && sendChatboxCustomMessage(msg)) {
         lastBroadcastMsgRef.current = msg;
       }
     };
@@ -568,24 +573,40 @@ export function ChatboxDropdown({
     // Like a watch: a steady update every 5 s. VRChat rate-limits faster chat updates.
     const timer = setInterval(broadcast, 5000);
     return () => clearInterval(timer);
-  }, [isBroadcastingActive, sendChatboxCustomMessage]);
+  }, [canSend, sendChatboxCustomMessage]);
 
   // Send at once only for changes people notice (new song, pause, pinned text). Heart rate,
   // song progress and battery wait for the next 5 s update instead of spamming the chat.
   useEffect(() => {
-    if (!isBroadcastingActive) return;
+    if (!canSend) return;
     const msg = broadcastMsgGetterRef.current();
-    if (msg && msg !== lastBroadcastMsgRef.current) {
-      sendChatboxCustomMessage(msg);
+    if (
+      msg &&
+      msg !== lastBroadcastMsgRef.current &&
+      sendChatboxCustomMessage(msg)
+    ) {
       lastBroadcastMsgRef.current = msg;
     }
   }, [
-    isBroadcastingActive,
+    canSend,
     floorAnchor.chatboxCustomPinnedText,
     appleMusicInfo.track,
     appleMusicInfo.playing,
     sendChatboxCustomMessage,
   ]);
+
+  // Test Broadcast: send the current combined message now, only for bumps after mount.
+  const sendNowCount = useAtomValue(chatboxSendNowAtom);
+  const seenSendNowRef = useRef(sendNowCount);
+  useEffect(() => {
+    if (sendNowCount === seenSendNowRef.current) return;
+    seenSendNowRef.current = sendNowCount;
+    if (!chatboxSynced) return;
+    const msg = broadcastMsgGetterRef.current();
+    if (msg && sendChatboxCustomMessage(msg)) {
+      lastBroadcastMsgRef.current = msg;
+    }
+  }, [sendNowCount, chatboxSynced, sendChatboxCustomMessage]);
 
   // Close when clicking outside
   useEffect(() => {
@@ -625,9 +646,7 @@ export function ChatboxDropdown({
 
   const handleSendMessage = (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (!isChatboxActive || !message.trim()) return;
-
-    sendChatboxCustomMessage(message.trim());
+    if (!isChatboxActive || !sendChatboxCustomMessage(message)) return;
     setMessage('');
     setSentMessageFeedback(true);
     setTimeout(() => {
@@ -665,8 +684,18 @@ export function ChatboxDropdown({
         onClick={() => (isOpen ? closePanel() : openPanel())}
         aria-expanded={isOpen}
         aria-haspopup="dialog"
-        aria-label={collapsed && !isTop ? 'Broadcast' : undefined}
-        title="VRChat Broadcast & Telemetry HUD"
+        aria-label={
+          isTop
+            ? `Broadcast: ${broadcastModeBadge(broadcastMode)}`
+            : collapsed
+              ? 'Broadcast'
+              : undefined
+        }
+        title={
+          isTop
+            ? `Broadcast — ${broadcastModeBadge(broadcastMode)}`
+            : 'VRChat Broadcast & Telemetry HUD'
+        }
         className={classNames(
           'relative flex items-center tracking-tight cursor-pointer select-none',
           !bar && 'rounded-[10px] text-ui-xs font-medium',
@@ -678,7 +707,7 @@ export function ChatboxDropdown({
                 'h-9 w-full gap-3',
                 collapsed ? 'justify-center px-0' : 'px-3'
               ),
-          isTop && bar === 'vr'
+          isTop && bar
             ? ''
             : isOpen
               ? 'bg-accent-background-20/[0.12] text-accent-background-10'
@@ -709,6 +738,56 @@ export function ChatboxDropdown({
             label="Broadcast"
             tone={isStickyOnly ? 'warn' : isBroadcastingActive ? 'ok' : 'idle'}
           />
+        ) : isTop && bar === 'desk' ? (
+          <>
+            <svg
+              className="h-4 w-4 shrink-0 opacity-90 stroke-[2.2]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span className="hidden xs:inline whitespace-nowrap">
+              Broadcast
+            </span>
+            <span
+              className={classNames(
+                'hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-ui-2xs font-medium leading-none whitespace-nowrap',
+                isStickyOnly
+                  ? 'border-accent-background-20/40 bg-accent-background-20/[0.14] text-accent-background-10'
+                  : isChatboxActive
+                    ? 'border-status-success/40 bg-status-success/[0.12] text-status-success'
+                    : 'border-[var(--material-border-subtle)] bg-background-10/[0.06] text-background-20'
+              )}
+              title={
+                isStickyOnly
+                  ? `Sticky only — ${STICKY_ONLY_HINT}`
+                  : broadcastModeBadge(broadcastMode)
+              }
+            >
+              {isBroadcastingActive && !isStickyOnly && (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-success"
+                />
+              )}
+              {broadcastModeBadge(broadcastMode)}
+            </span>
+            {(isStickyOnly || isBroadcastingActive) && (
+              <span
+                aria-hidden="true"
+                className={classNames(
+                  'h-2 w-2 shrink-0 rounded-full sm:hidden',
+                  isStickyOnly ? 'bg-status-warning' : 'bg-status-success'
+                )}
+              />
+            )}
+          </>
         ) : (
           <>
             <svg
@@ -839,18 +918,31 @@ export function ChatboxDropdown({
                 <div className="chatbox-hero-bubble flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-ui-2xs text-background-30">
                     <span>Preview</span>
-                    <span className="tnum">
-                      {(getCombinedBroadcastMessage() || '').length}/144
-                    </span>
+                    <span className="tnum">{combinedMessage.length}/144</span>
                   </div>
                   <div className="flex min-h-[40px] items-center whitespace-pre-wrap break-words font-mono text-ui-xs text-background-10">
-                    {!isChatboxActive ? (
+                    {!chatboxSynced ? (
+                      <span
+                        role="status"
+                        className="font-sans text-ui-2xs text-background-30"
+                      >
+                        {settingsStatus === 'failed' ? (
+                          <Localized id="broadcast-settings-sync-failed">
+                            <span>Couldn't sync settings with the server.</span>
+                          </Localized>
+                        ) : (
+                          <Localized id="broadcast-settings-sync-waiting">
+                            <span>Syncing settings with the server…</span>
+                          </Localized>
+                        )}
+                      </span>
+                    ) : !isChatboxActive ? (
                       <span className="font-sans text-ui-2xs italic text-background-30">
                         Chatbox is off in Full body mode. Switch to Full body +
                         Sticky note or Sticky note only to broadcast.
                       </span>
                     ) : (
-                      getCombinedBroadcastMessage() || (
+                      combinedMessage || (
                         <span className="font-sans text-ui-2xs italic text-background-30">
                           {isStickyOnly
                             ? 'Nothing is being broadcast. Switch on Sticky or Music.'
@@ -1076,7 +1168,7 @@ export function ChatboxDropdown({
                   type="text"
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  disabled={!isChatboxActive}
+                  disabled={!isChatboxActive || !chatboxSynced}
                   placeholder={
                     isChatboxActive
                       ? 'Send a message in VRChat...'
@@ -1090,7 +1182,9 @@ export function ChatboxDropdown({
                 />
                 <button
                   type="submit"
-                  disabled={!isChatboxActive || !message.trim()}
+                  disabled={
+                    !isChatboxActive || !chatboxSynced || !message.trim()
+                  }
                   className={classNames(
                     primaryButton,
                     'shrink-0 disabled:cursor-not-allowed disabled:bg-background-10/[0.1] disabled:text-background-10/40',
@@ -1126,6 +1220,27 @@ export function ChatboxDropdown({
               </div>
 
               <div className="chatbox-body flex min-h-0 flex-1 flex-col gap-5">
+                <SettingGroup title="Chatbox">
+                  <SettingRow
+                    label="Battery in chatbox"
+                    description={
+                      broadcastMode === 'full_body_sticky'
+                        ? 'Add tracker battery levels and low-battery alerts'
+                        : 'Needs Full body + Sticky note'
+                    }
+                  >
+                    <Toggle
+                      checked={
+                        broadcastMode === 'full_body_sticky' &&
+                        floorAnchor.chatboxEnabled
+                      }
+                      onChange={setChatboxEnabled}
+                      disabled={broadcastMode !== 'full_body_sticky'}
+                      label="Battery in chatbox"
+                    />
+                  </SettingRow>
+                </SettingGroup>
+
                 <SettingGroup title="Connection">
                   <SettingRow
                     label="Headset address"
@@ -1164,7 +1279,7 @@ export function ChatboxDropdown({
                     <span className="tnum text-ui-xs text-background-20">
                       {isStickyOnly
                         ? 'Muted in Sticky note only'
-                        : `${connectedCount} connected${avgBattery != null ? ` · ${avgBattery}% avg battery` : ''}${isDemoMode ? ' · demo' : ''}`}
+                        : `${connectedCount} connected${avgBattery != null ? ` · ${avgBattery}% avg battery` : ''}${showingDemoTrackers ? ' · demo' : ''}`}
                     </span>
                   </SettingRow>
                 </SettingGroup>

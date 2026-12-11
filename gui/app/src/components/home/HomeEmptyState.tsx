@@ -220,16 +220,25 @@ export function ClaudeTrackerWindowCard({
           </h3>
           <SignalPing rssi={rssi} ping={ping} disconnected={isDisconnected} />
         </div>
-        <BatteryBar
-          pct={isDisconnected ? null : batteryPct}
-          voltage={voltageText}
-        />
+        {config?.showBatteryIndicator && (
+          <BatteryBar
+            pct={isDisconnected ? null : batteryPct}
+            voltage={voltageText}
+          />
+        )}
       </div>
       {/* Motion rim: lit from the top centre, wider and further down the sides as --motion-level rises. */}
       <span
         aria-hidden="true"
         className="tracker-motion-rim"
-        style={{ '--battery-low': batteryRedness(batteryPct) } as CSSProperties}
+        style={
+          {
+            '--battery-low': batteryRedness(
+              batteryPct,
+              !!config?.showBatteryIndicator
+            ),
+          } as CSSProperties
+        }
       />
     </div>
   );

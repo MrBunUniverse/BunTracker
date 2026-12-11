@@ -87,8 +87,14 @@ class VRCOSCHandler(
 	private var timeAtLastReceivedRotationOffset = System.currentTimeMillis()
 	private var fpsTimer: NanoTimer? = null
 	private var vrcOscQueryHandler: VRCOSCQueryHandler? = null
-	private var lastChatboxSendTime: Long = 0
 	private var lastChatboxAlertTime: Long = 0
+
+	// When the GUI last sent its combined chatbox message (sticky, music, heart rate, battery).
+	// While it keeps sending, the GUI is the periodic sender and the battery-only status below
+	// stays quiet so it never replaces that message.
+	// Both timestamps are guarded by senderLock and measured with System.nanoTime().
+	private var lastGuiChatboxNanos: Long? = null
+	private var lastBatteryStatusNanos: Long? = null
 	private val recoveryNotifications = mutableMapOf<Int, Pair<Boolean, Long>>()
 
 	init {
@@ -815,10 +821,19 @@ class VRCOSCHandler(
 		}
 	}
 
+	/** A chatbox message from the GUI: marks the GUI as the periodic chatbox sender. */
+	fun sendGuiChatboxMessage(message: String) {
+		synchronized(senderLock) {
+			lastGuiChatboxNanos = System.nanoTime()
+			sendChatboxMessage(message, playSound = false)
+		}
+	}
+
 	fun sendTrackerRecoveryNotification(tracker: Tracker, recovered: Boolean) {
 		val questConfig = server.configManager.vrConfig.questStandalone
 		val resetConfig = server.configManager.vrConfig.resetsConfig
-		if (!questConfig.chatboxEnabled || questConfig.chatboxOnlyMode || !resetConfig.recoveryChatboxNotifications) return
+		// Gated by the Reset reminders setting only, not by Battery in chatbox.
+		if (questConfig.chatboxOnlyMode || !resetConfig.recoveryChatboxNotifications) return
 
 		val now = System.currentTimeMillis()
 		val previous = recoveryNotifications[tracker.id]
@@ -839,8 +854,10 @@ class VRCOSCHandler(
 		if (!questConfig.chatboxEnabled || questConfig.chatboxOnlyMode) return
 		val msg = buildBatteryStatusMessage()
 		if (msg.isNotBlank()) {
-			sendChatboxMessage(msg, playSound = false)
-			lastChatboxSendTime = System.currentTimeMillis()
+			synchronized(senderLock) {
+				sendChatboxMessage(msg, playSound = false)
+				lastBatteryStatusNanos = System.nanoTime()
+			}
 		}
 	}
 
@@ -864,19 +881,23 @@ class VRCOSCHandler(
 			}
 			if (lowBatteryList.isNotEmpty()) {
 				lastChatboxAlertTime = now
-				lastChatboxSendTime = now
-				val alertMsg = "⚠️ Low Batt: " + lowBatteryList.joinToString(", ")
-				sendChatboxMessage(alertMsg, playSound = true)
+				val alertMsg = fitChatboxEntries("⚠️ Low Batt: ", lowBatteryList, ", ")
+				synchronized(senderLock) {
+					lastBatteryStatusNanos = System.nanoTime()
+					if (alertMsg != null) sendChatboxMessage(alertMsg, playSound = true)
+				}
 				return
 			}
 		}
 
-		// Periodic broadcast
-		if (now - lastChatboxSendTime > intervalMs) {
-			lastChatboxSendTime = now
-			val statusMsg = buildBatteryStatusMessage()
-			if (statusMsg.isNotBlank()) {
-				sendChatboxMessage(statusMsg, playSound = false)
+		// Suppression leaves the battery timer alone, so fallback is due one interval after
+		// the last GUI send. Check and send under the same lock as the GUI.
+		synchronized(senderLock) {
+			val nowNanos = System.nanoTime()
+			if (isChatboxFallbackDue(nowNanos, lastBatteryStatusNanos, lastGuiChatboxNanos, intervalMs)) {
+				lastBatteryStatusNanos = nowNanos
+				val statusMsg = buildBatteryStatusMessage()
+				if (statusMsg.isNotBlank()) sendChatboxMessage(statusMsg, playSound = false)
 			}
 		}
 	}
@@ -898,8 +919,7 @@ class VRCOSCHandler(
 			}
 		}
 
-		val partsText = trackerParts.joinToString(" ")
-		return "🔋 $partsText".take(140)
+		return fitChatboxEntries("🔋 ", trackerParts, " ") ?: ""
 	}
 
 	private fun getShortPositionName(pos: TrackerPosition?): String = when (pos) {
@@ -979,4 +999,34 @@ private class TrackedOSCPortIn(port: Int) : OSCPortIn(port) {
 			}
 		}
 	}
+}
+
+/** VRChat's chatbox length limit. */
+internal const val CHATBOX_MAX_LENGTH = 144
+
+/** `prefix` plus as many whole entries as fit in `max` characters; null when not even one fits. */
+internal fun fitChatboxEntries(
+	prefix: String,
+	entries: List<String>,
+	separator: String,
+	max: Int = CHATBOX_MAX_LENGTH,
+): String? {
+	var text: String? = null
+	for (entry in entries) {
+		val next = if (text == null) prefix + entry else text + separator + entry
+		if (next.length > max) break
+		text = next
+	}
+	return text
+}
+
+internal fun isChatboxFallbackDue(
+	nowNanos: Long,
+	lastBatteryNanos: Long?,
+	lastGuiNanos: Long?,
+	intervalMs: Long,
+): Boolean {
+	val intervalNanos = intervalMs * 1_000_000L
+	return (lastBatteryNanos == null || nowNanos - lastBatteryNanos >= intervalNanos) &&
+		(lastGuiNanos == null || nowNanos - lastGuiNanos >= intervalNanos)
 }

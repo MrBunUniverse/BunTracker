@@ -754,6 +754,9 @@ settings-interface-performance-fast_preview-description = Restores the usual ref
 settings-interface-appearance-animations = Animations
 settings-interface-appearance-animations-description = Plays the water ripple on the welcome screen. Turn this off to keep the background still.
 settings-interface-appearance-animations-label = Play animations
+settings-interface-appearance-battery_indicator = In-app tracker battery indicator
+settings-interface-appearance-battery_indicator-description = Show battery level indicators on tracker cards, the trackers table, and tracker details in this app. This does not change the VRChat chatbox; turn "Battery in chatbox" on or off in Broadcast settings.
+settings-interface-appearance-battery_indicator-label = Show battery indicator in the app
 
 ## Notification settings
 settings-interface-notifications = Notifications
@@ -1773,6 +1776,8 @@ nav-primary-label = Primary navigation
 nav-skip-to-content = Skip to content
 nav-more = More
 nav-broadcast = Broadcast
+broadcast-settings-sync-waiting = Syncing settings with the server…
+broadcast-settings-sync-failed = Couldn't sync settings with the server.
 statusbar-to-vr = Switch to VR size
 statusbar-to-desk = Switch to desk size
 statusbar-vr = VR

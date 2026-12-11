@@ -1,14 +1,25 @@
-import { useAtom, useStore, createStore } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
+import { atom, useAtom, useAtomValue, useStore, createStore } from 'jotai';
+import { atomWithStorage, createJSONStorage } from 'jotai/utils';
 import { useMemo, useCallback, useEffect } from 'react';
-import { Builder } from 'flatbuffers';
-import { useWebsocketAPI } from './websocket-api';
+import { useWebsocketAPI, type WebSocketApi } from './websocket-api';
 import { bonesAtom, bonesFeedCountAtom } from '@/store/app-store';
 import {
   BroadcastMode,
+  CHATBOX_DEFAULTS,
   broadcastModeFromFlags,
-  broadcastModeToFlags,
+  broadcastModeUpdates,
+  mergeChatboxReply,
+  migrateChatboxFlags,
 } from '@/utils/broadcast-mode';
+import { ForcedSkeletonHeightT } from '@/utils/skeleton-height';
+import {
+  PendingSettings,
+  SettingsSync,
+  getSettingsSyncStatus,
+  isRecent,
+  requestSettingsWithRetry,
+  switchPendingSettingsConnection,
+} from '@/utils/settings-session';
 
 export type { BroadcastMode } from '@/utils/broadcast-mode';
 export {
@@ -32,22 +43,6 @@ import {
   BoneT,
 } from 'solarxr-protocol';
 
-/**
- * The generated code skips a value equal to its default (false, 0), so turning a chatbox
- * toggle off or setting the floor to 0 never reached the server. Every field here is optional
- * and only written when set, so forcing defaults sends exactly what was set.
- */
-class ForcedSkeletonHeightT extends SkeletonHeightT {
-  pack(builder: Builder) {
-    builder.forceDefaults(true);
-    try {
-      return super.pack(builder);
-    } finally {
-      builder.forceDefaults(false);
-    }
-  }
-}
-
 export type OperatingMode = 'quest_standalone' | 'pcvr';
 
 export type TrackingProfileName = 'STANDING' | 'CROUCHING' | 'SITTING' | 'CUSTOM';
@@ -67,8 +62,11 @@ export interface QuestStandaloneState {
   skatingCorrectionStrength: number;
   hmdVerticalOffset: number; // in meters
   oscRate: number; // 30, 50, 60, 90 Hz
+  /** "Battery in chatbox": tracker battery lines and low-battery alerts (server flag). */
   chatboxEnabled: boolean;
   chatboxOnlyMode: boolean;
+  /** Chatbox on alongside trackers ("Full body + Sticky note"). Local only. */
+  chatboxBroadcastEnabled: boolean;
   chatboxCustomPinnedEnabled: boolean;
   chatboxCustomPinnedText: string;
   chatboxAppleMusicEnabled: boolean;
@@ -83,9 +81,30 @@ export const operatingModeAtom = atomWithStorage<OperatingMode>(
   'quest_standalone'
 );
 
-// Local storage only covers the moment before the server answers: useOperatingMode asks for the server's
+// Local storage only covers the moment before the server answers: App asks for the server's
 // settings on mount and overwrites floorClip, footPlant, correction strength, OSC rate and chatbox.
 // Elevation (floorOffset) stays local: SettingsResponse's floorHeight is the skeleton floor, not the Quest elevation.
+// Set when saved state from before the battery toggle was migrated on read; the next settings
+// reply then turns off a server-side battery left on by the old mode switch.
+let legacyBatteryOff = false;
+const questStateStorage = createJSONStorage<QuestStandaloneState>(() => localStorage);
+const getSavedQuestState = questStateStorage.getItem;
+questStateStorage.getItem = (key, initialValue) => {
+  const saved = getSavedQuestState(key, initialValue);
+  const migrated = migrateChatboxFlags(saved);
+  if (!migrated) return saved;
+  legacyBatteryOff = true;
+  return { ...saved, ...migrated };
+};
+
+const settingsSyncAtom = atom<SettingsSync<WebSocket> | null>(null);
+
+/** The combined chatbox message right now, kept by ChatboxDropdown; '' when there is nothing to send. */
+export const chatboxMessageAtom = atom('');
+
+/** Bumped to send the current chatbox message now (Test Broadcast); ChatboxDropdown sends it. */
+export const chatboxSendNowAtom = atom(0);
+
 export const questStandaloneStateAtom = atomWithStorage<QuestStandaloneState>(
   'slimevr_quest_standalone_state_v2',
   {
@@ -96,8 +115,7 @@ export const questStandaloneStateAtom = atomWithStorage<QuestStandaloneState>(
     skatingCorrectionStrength: 0.5,
     hmdVerticalOffset: 0.0,
     oscRate: 60,
-    chatboxEnabled: true,
-    chatboxOnlyMode: false,
+    ...CHATBOX_DEFAULTS,
     chatboxCustomPinnedEnabled: false,
     chatboxCustomPinnedText: '',
     chatboxAppleMusicEnabled: false,
@@ -105,7 +123,10 @@ export const questStandaloneStateAtom = atomWithStorage<QuestStandaloneState>(
     activeProfile: 'STANDING',
     lastCalibrated: null,
     anchorStatus: 'LOCKED',
-  }
+  },
+  questStateStorage,
+  // Read (and migrate) saved state before the first render, so no control acts on legacy values.
+  { getOnInit: true }
 );
 
 type ToggleChanges = {
@@ -114,19 +135,11 @@ type ToggleChanges = {
   skatingCorrection?: boolean;
 };
 
-// Shared by every component using useOperatingMode. Each one hears every SettingsResponse, so a change
-// one of them is waiting on has to be visible to all of them, or the others refill the panel with the old value.
-const pending = {
-  // The server replaces every model toggle named in a request and treats the
-  // ones left out as off. To change one toggle, read the server's current set
-  // and send it back with only that toggle altered.
-  toggles: null as ToggleChanges | null,
-  // When each value was last changed here. A response to a request sent just before that change still
-  // carries the old value, and must not refill the panel with it.
-  // ponytail: a time window, not request tracking; a server slower than this can still flick a value back.
-  changedAt: {} as Partial<Record<keyof QuestStandaloneState, number>>,
+const pending: PendingSettings<keyof QuestStandaloneState, ToggleChanges> = {
+  connection: null,
+  toggles: null,
+  changedAt: {},
 };
-const RECENT_MS = 2000;
 
 // The bones feed only runs while something needs it. Ask for it, take the next update (or what is
 // there after 2 s), then let it stop again.
@@ -143,16 +156,122 @@ function nextBones(store: ReturnType<typeof createStore>): Promise<BoneT[]> {
     const timer = setTimeout(done, 2000);
   });
 }
-const recent = (key: keyof QuestStandaloneState) =>
-  Date.now() - (pending.changedAt[key] ?? 0) < RECENT_MS;
+const recent = (key: keyof QuestStandaloneState) => isRecent(pending, key);
+
+function sendSkeletonSettings(
+  store: ReturnType<typeof createStore>,
+  sendRPCPacket: WebSocketApi['sendRPCPacket'],
+  skeletonHeight: SkeletonHeightT
+) {
+  // Every skeletonHeight message sets the Quest elevation on the server.
+  skeletonHeight.floorHeight ??= store.get(questStandaloneStateAtom).floorOffset;
+  const modelSettings = new ModelSettingsT();
+  modelSettings.skeletonHeight = Object.assign(
+    new ForcedSkeletonHeightT(),
+    skeletonHeight
+  );
+  const settingsRequest = new ChangeSettingsRequestT();
+  settingsRequest.modelSettings = modelSettings;
+  sendRPCPacket(RpcMessage.ChangeSettingsRequest, settingsRequest);
+}
+
+export function useOperatingModeSettingsSync({
+  connection,
+  getConnection,
+  sendRPCPacket,
+  useRPCPacket,
+}: WebSocketApi) {
+  const store = useStore();
+
+  useRPCPacket(RpcMessage.SettingsResponse, (settings: SettingsResponseT, source) => {
+    if (source !== getConnection()) return;
+    const model = settings.modelSettings;
+    if (!model) return;
+    switchPendingSettingsConnection(pending, source);
+    const toggles = model.toggles;
+    const skeleton = model.skeletonHeight;
+
+    const changes = pending.toggles;
+    if (changes && toggles) {
+      pending.toggles = null;
+      // Apply the change before reading the toggles back, so the panel doesn't flick to the old value.
+      Object.assign(toggles, changes);
+      const modelSettings = new ModelSettingsT();
+      modelSettings.toggles = toggles;
+      const settingsRequest = new ChangeSettingsRequestT();
+      settingsRequest.modelSettings = modelSettings;
+      sendRPCPacket(RpcMessage.ChangeSettingsRequest, settingsRequest);
+    }
+
+    const prev = store.get(questStandaloneStateAtom);
+    const { next, turnBatteryOff } = mergeChatboxReply(
+      prev,
+      skeleton,
+      recent,
+      legacyBatteryOff
+    );
+    const isAnchored = toggles?.floorClip ?? prev.isAnchored;
+    store.set(questStandaloneStateAtom, {
+      ...next,
+      isAnchored,
+      anchorStatus: !isAnchored
+        ? 'FLOATING'
+        : prev.anchorStatus === 'FLOATING'
+          ? 'LOCKED'
+          : prev.anchorStatus,
+      footPlant: toggles?.footPlant ?? prev.footPlant,
+      correctionStrength: recent('correctionStrength')
+        ? prev.correctionStrength
+        : (model.legTweaks?.correctionStrength ?? prev.correctionStrength),
+      oscRate: recent('oscRate') ? prev.oscRate : (skeleton?.oscRate ?? prev.oscRate),
+    });
+
+    if (skeleton) {
+      legacyBatteryOff = false;
+    }
+    if (turnBatteryOff) {
+      pending.changedAt.chatboxEnabled = Date.now();
+      const skeletonHeight = new SkeletonHeightT();
+      skeletonHeight.chatboxEnabled = false;
+      sendSkeletonSettings(store, sendRPCPacket, skeletonHeight);
+    }
+    if (
+      skeleton &&
+      getSettingsSyncStatus(source, store.get(settingsSyncAtom)) !== 'ready'
+    ) {
+      store.set(settingsSyncAtom, { connection: source, status: 'ready' });
+    }
+  });
+
+  useEffect(() => {
+    if (connection !== getConnection()) return;
+    switchPendingSettingsConnection(pending, connection);
+    if (store.get(settingsSyncAtom)?.connection !== connection) {
+      store.set(settingsSyncAtom, null);
+    }
+    if (!connection) return;
+
+    return requestSettingsWithRetry(
+      () => sendRPCPacket(RpcMessage.SettingsRequest, new SettingsRequestT()),
+      () =>
+        getConnection() === connection &&
+        getSettingsSyncStatus(connection, store.get(settingsSyncAtom)) === 'waiting',
+      () => store.set(settingsSyncAtom, { connection, status: 'failed' })
+    );
+  }, [connection, getConnection, sendRPCPacket, store]);
+}
+
+export function useChatboxSettingsStatus() {
+  const { connection } = useWebsocketAPI();
+  const sync = useAtomValue(settingsSyncAtom);
+  return getSettingsSyncStatus(connection, sync);
+}
 
 export function useOperatingMode() {
   const [mode, setMode] = useAtom(operatingModeAtom);
   const [state, setState] = useAtom(questStandaloneStateAtom);
-  const { sendRPCPacket, useRPCPacket } = useWebsocketAPI();
-  // Read bones on demand. Subscribing here would re-render every consumer of
-  // this hook on each bone update (~30 Hz) although bones are only needed
-  // when the floor is calibrated.
+  const { connection, getConnection, sendRPCPacket } = useWebsocketAPI();
+  // Read bones on demand to avoid subscribing each consumer to the live feed.
   const store = useStore();
 
   const isQuestStandalone = useMemo(() => mode === 'quest_standalone', [mode]);
@@ -173,72 +292,10 @@ export function useOperatingMode() {
     sendRPCPacket(RpcMessage.ChangeSettingsRequest, settingsRequest);
   };
 
-  // The server sets the Quest elevation from every skeletonHeight message, so each one carries the local
-  // elevation, read from the store so it's current even in a memoised callback.
-  const sendSkeletonHeight = useCallback(
-    (skeletonHeight: SkeletonHeightT) => {
-      skeletonHeight.floorHeight ??= store.get(questStandaloneStateAtom).floorOffset;
-      const modelSettings = new ModelSettingsT();
-      modelSettings.skeletonHeight = Object.assign(
-        new ForcedSkeletonHeightT(),
-        skeletonHeight
-      );
-      const settingsRequest = new ChangeSettingsRequestT();
-      settingsRequest.modelSettings = modelSettings;
-      sendRPCPacket(RpcMessage.ChangeSettingsRequest, settingsRequest);
-    },
-    [sendRPCPacket, store]
-  );
-
-  useEffect(() => {
-    sendRPCPacket(RpcMessage.SettingsRequest, new SettingsRequestT());
-  }, []);
-
-  useRPCPacket(RpcMessage.SettingsResponse, (settings: SettingsResponseT) => {
-    const model = settings.modelSettings;
-    if (!model) return;
-    const toggles = model.toggles;
-    const skeleton = model.skeletonHeight;
-
-    const changes = pending.toggles;
-    pending.toggles = null;
-    if (changes && toggles) {
-      // Apply the change before reading the toggles back, so the panel doesn't flick to the old value.
-      Object.assign(toggles, changes);
-      const modelSettings = new ModelSettingsT();
-      modelSettings.toggles = toggles;
-      const settingsRequest = new ChangeSettingsRequestT();
-      settingsRequest.modelSettings = modelSettings;
-      sendRPCPacket(RpcMessage.ChangeSettingsRequest, settingsRequest);
-    }
-
-    setState((prev) => {
-      const isAnchored = toggles?.floorClip ?? prev.isAnchored;
-      return {
-        ...prev,
-        isAnchored,
-        anchorStatus: !isAnchored
-          ? 'FLOATING'
-          : prev.anchorStatus === 'FLOATING'
-            ? 'LOCKED'
-            : prev.anchorStatus,
-        footPlant: toggles?.footPlant ?? prev.footPlant,
-        correctionStrength: recent('correctionStrength')
-          ? prev.correctionStrength
-          : (model.legTweaks?.correctionStrength ?? prev.correctionStrength),
-        oscRate: recent('oscRate') ? prev.oscRate : (skeleton?.oscRate ?? prev.oscRate),
-        chatboxEnabled: recent('chatboxEnabled')
-          ? prev.chatboxEnabled
-          : (skeleton?.chatboxEnabled ?? prev.chatboxEnabled),
-        chatboxOnlyMode: recent('chatboxOnlyMode')
-          ? prev.chatboxOnlyMode
-          : (skeleton?.chatboxOnly ?? prev.chatboxOnlyMode),
-      };
-    });
-  });
-
   /** Sends only the settings named in `updates`; everything else is left alone. */
   const syncToServer = (updates: Partial<QuestStandaloneState>) => {
+    if (!connection || connection !== getConnection()) return;
+    switchPendingSettingsConnection(pending, connection);
     for (const key of Object.keys(updates) as (keyof QuestStandaloneState)[]) {
       pending.changedAt[key] = Date.now();
     }
@@ -284,25 +341,32 @@ export function useOperatingMode() {
       if (updates.chatboxOnlyMode !== undefined) {
         skeletonHeight.chatboxOnly = updates.chatboxOnlyMode;
       }
-      sendSkeletonHeight(skeletonHeight);
+      sendSkeletonSettings(store, sendRPCPacket, skeletonHeight);
     }
   };
 
   // Memoised: ChatboxDropdown's effects depend on these, and a new function each render would resend in a loop.
+  // Sends the same combined message as the periodic broadcast (built in ChatboxDropdown), so a
+  // test never replaces the sticky note, music or heart rate with a battery-only message.
   const triggerChatboxStatus = useCallback(() => {
-    const skeletonHeight = new SkeletonHeightT();
-    skeletonHeight.chatboxTrigger = true;
-    sendSkeletonHeight(skeletonHeight);
-  }, [sendSkeletonHeight]);
+    store.set(chatboxSendNowAtom, (n) => n + 1);
+  }, [store]);
 
   const sendChatboxCustomMessage = useCallback(
     (message: string) => {
-      if (!message || !message.trim()) return;
+      const text = message.trim();
+      if (
+        !text ||
+        connection !== getConnection() ||
+        getSettingsSyncStatus(connection, store.get(settingsSyncAtom)) !== 'ready'
+      )
+        return false;
       const skeletonHeight = new SkeletonHeightT();
-      skeletonHeight.chatboxMessage = message.trim();
-      sendSkeletonHeight(skeletonHeight);
+      skeletonHeight.chatboxMessage = text;
+      sendSkeletonSettings(store, sendRPCPacket, skeletonHeight);
+      return true;
     },
-    [sendSkeletonHeight]
+    [connection, getConnection, sendRPCPacket, store]
   );
 
   const toggleFloorAnchor = () => {
@@ -439,19 +503,20 @@ export function useOperatingMode() {
   const broadcastMode = useMemo(
     () =>
       broadcastModeFromFlags({
-        chatboxEnabled: state.chatboxEnabled,
+        chatboxBroadcastEnabled: state.chatboxBroadcastEnabled,
         chatboxOnlyMode: state.chatboxOnlyMode,
       }),
-    [state.chatboxEnabled, state.chatboxOnlyMode]
+    [state.chatboxBroadcastEnabled, state.chatboxOnlyMode]
   );
 
   const setBroadcastMode = (nextMode: BroadcastMode) => {
-    const flags = broadcastModeToFlags(nextMode);
-    setState((prev) => ({ ...prev, ...flags }));
-    syncToServer(flags);
+    const updates = broadcastModeUpdates(nextMode);
+    setState((prev) => ({ ...prev, ...updates }));
+    syncToServer(updates);
   };
 
   const setChatboxEnabled = (val: boolean) => {
+    legacyBatteryOff = false;
     setState((prev) => ({ ...prev, chatboxEnabled: val }));
     syncToServer({ chatboxEnabled: val });
   };

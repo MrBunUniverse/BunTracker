@@ -382,7 +382,7 @@ class RPCSettingsHandler(var rpcHandler: RPCHandler, var api: ProtocolAPI) {
 					api.server.vrcOSCHandler.triggerChatboxUpdate(force = true)
 				}
 				if (!it.chatboxMessage().isNullOrBlank()) {
-					api.server.vrcOSCHandler.sendChatboxMessage(it.chatboxMessage(), playSound = false)
+					api.server.vrcOSCHandler.sendGuiChatboxMessage(it.chatboxMessage())
 				}
 			}
 

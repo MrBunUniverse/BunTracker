@@ -19,6 +19,7 @@ import {
   useProvideWebsocketApi,
   WebSocketApiContext,
 } from './hooks/websocket-api';
+import { useOperatingModeSettingsSync } from './hooks/operating-mode';
 
 import { OnboardingContextProvider } from './components/onboarding/OnboardingContextProvider';
 import { OnboardingLayout } from './components/onboarding/OnboardingLayout';
@@ -235,6 +236,7 @@ function Layout() {
 
 export default function App() {
   const websocketAPI = useProvideWebsocketApi();
+  useOperatingModeSettingsSync(websocketAPI);
   const electron = provideElectron();
 
   useEffect(() => {

@@ -66,6 +66,7 @@ export interface Config {
   bvhDirectory: string | null;
   homeLayout: 'default' | 'table';
   skeletonPreview: boolean;
+  showBatteryIndicator: boolean;
   lastUsedProportions: 'manual' | 'autobone' | 'scaled' | null;
   dontShowUdevModal: boolean;
 }
@@ -107,6 +108,7 @@ export const defaultConfig: Config = {
   bvhDirectory: null,
   homeLayout: 'default',
   skeletonPreview: true,
+  showBatteryIndicator: false,
   lastUsedProportions: null,
   dontShowUdevModal: false,
 };

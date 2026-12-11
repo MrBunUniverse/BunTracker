@@ -23,7 +23,11 @@ export const barTrigger = (mode: StatusBarMode | null, open = false) =>
           : 'border-[var(--material-border-subtle)] bg-background-70 text-background-10 hover:bg-background-60'
       }`
     : mode === 'desk'
-      ? 'h-6 min-w-0 max-w-full gap-1.5 overflow-hidden rounded-md border border-transparent px-2 text-[12px] font-medium'
+      ? `h-9 min-w-0 max-w-full gap-2 overflow-hidden rounded-[10px] border px-2.5 text-ui-xs font-medium leading-none whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-background-10 ${
+          open
+            ? 'border-accent-background-20/40 bg-accent-background-20/[0.14] text-accent-background-10'
+            : 'border-[var(--material-border-subtle)] bg-background-10/[0.04] text-background-10 hover:border-[var(--material-border-primary)] hover:bg-background-10/[0.09] active:bg-background-10/[0.14]'
+        }`
       : '';
 
 /** Enlarges the hit targets inside a popover opened from the VR bar (see StatusBar.scss). */

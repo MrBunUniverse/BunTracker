@@ -65,15 +65,16 @@ function TrackerBig({
       <div className="min-h-9 flex text-default justify-center gap-5 flex-wrap items-center">
         {device && device.hardwareStatus && (
           <>
-            {device.hardwareStatus.batteryPctEstimate != null && (
-              <TrackerBattery
-                voltage={device.hardwareStatus.batteryVoltage}
-                value={device.hardwareStatus.batteryPctEstimate / 100}
-                runtime={device.hardwareStatus.batteryRuntimeEstimate}
-                disabled={tracker.status === TrackerStatusEnum.DISCONNECTED}
-                moreInfo={true}
-              />
-            )}
+            {config?.showBatteryIndicator &&
+              device.hardwareStatus.batteryPctEstimate != null && (
+                <TrackerBattery
+                  voltage={device.hardwareStatus.batteryVoltage}
+                  value={device.hardwareStatus.batteryPctEstimate / 100}
+                  runtime={device.hardwareStatus.batteryRuntimeEstimate}
+                  disabled={tracker.status === TrackerStatusEnum.DISCONNECTED}
+                  moreInfo={true}
+                />
+              )}
             <div className="flex gap-2">
               {(device.hardwareStatus.rssi != null ||
                 device.hardwareStatus.ping != null) && (
@@ -103,6 +104,7 @@ function TrackerSmol({
   warning?: TrackingChecklistStepT | boolean;
   velocity?: number;
 }) {
+  const { config } = useConfig();
   const { useName } = useTracker(tracker);
 
   const trackerName = useName();
@@ -155,16 +157,17 @@ function TrackerSmol({
       </div>
       {device && device.hardwareStatus && (
         <>
-          <div className="flex flex-col justify-center items-center">
-            {device.hardwareStatus.batteryPctEstimate != null && (
-              <TrackerBattery
-                voltage={device.hardwareStatus.batteryVoltage}
-                value={device.hardwareStatus.batteryPctEstimate / 100}
-                runtime={device.hardwareStatus.batteryRuntimeEstimate}
-                disabled={tracker.status === TrackerStatusEnum.DISCONNECTED}
-              />
+          {config?.showBatteryIndicator &&
+            device.hardwareStatus.batteryPctEstimate != null && (
+              <div className="flex flex-col justify-center items-center">
+                <TrackerBattery
+                  voltage={device.hardwareStatus.batteryVoltage}
+                  value={device.hardwareStatus.batteryPctEstimate / 100}
+                  runtime={device.hardwareStatus.batteryRuntimeEstimate}
+                  disabled={tracker.status === TrackerStatusEnum.DISCONNECTED}
+                />
+              </div>
             )}
-          </div>
           <div className="flex flex-col justify-center items-center">
             {(device.hardwareStatus.rssi != null ||
               device.hardwareStatus.ping != null) && (
