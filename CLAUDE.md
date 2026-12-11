@@ -8,7 +8,7 @@ Role, model chain, effort, and the active mode live in `~/.claude/CLAUDE.md`; th
 
 - **Modes:** NORMAL is currently active; the global `Active mode` switch controls which mode is selected. MEDIUM is this project's label for the global NORMAL column. It is a mapping only, not a second switch. Use the column that matches the active mode.
 - **Project orchestration (user-requested):** when the user asks for orchestration on a task, the main thread plans, delegates implementation and verification (T3 `delegate_task` when applicable), reviews each delegate's diff and evidence, and reports. Delegates implement and verify. The main thread is limited to planning, read-only checks, review, and reporting.
-- **Inherited orchestration (provider switch):** when the user switches an Opus-orchestrated thread to GPT-6.2 Sol or Astra, the new orchestrator follows the same global rules and continues from the earlier thread state.
+- **Inherited orchestration (provider switch):** when the user switches an Opus-orchestrated thread to GPT-6.2 Sol or Gemini 4 Neon, the new orchestrator follows the same global rules and continues from the earlier thread state.
 - **Standalone Codex or delegated child:** a thread or child with no orchestration assignment does its own assigned work and starts no subagents unless its task says so.
 
 ## Priorities
@@ -38,7 +38,7 @@ Role, model chain, effort, and the active mode live in `~/.claude/CLAUDE.md`; th
 | OpenVR bindings | `bindings-provider/` | Includes the `openvr` submodule |
 | Launcher | `Start Bun Tracker.command` (repo root) | Starts the server, dongle bridge, and Bun Tracker |
 | GUI tools | `tools/gui/` | Theme token check, resource measurement, icon source |
-| Fork notes | `docs/fork/` | `CUSTOM.md` feature inventory, `UPSTREAM.md` merge and rollback workflow |
+| Fork notes | `docs/fork/` | `CUSTOM.md` feature inventory, `UPSTREAM.md` merge and rollback workflow, `RELEASING.md` release process |
 | Documentation | `docs/` | Start at `docs/README.md` |
 
 Generated or local-state dirs are not source: `.backup/`, `.gradle/`, `.kotlin/`, `.pnpm-store/`, `.tools/`, `build/`, `graphify-out/`, `gui/app/dist/`, `gui/tauri/target/`, `gui/tauri/gen/`, `node_modules/`. Skip them. This is a convention; nothing tracked in this repo enforces it. Search with `rg` on explicit source paths (`gui/app/src`, `server/core`, `server/desktop`).
@@ -73,6 +73,15 @@ Run the checks for every area touched. If a command cannot run, report the exact
 | Kotlin/Java under `server/` | Relevant Gradle tests, then `./gradlew :server:desktop:shadowJar` |
 | `solarxr-protocol/` | `cd solarxr-protocol && pnpm run build`, remove only `gui/app/node_modules/.vite`, then GUI checks |
 | Shell launcher | `bash -n "Start Bun Tracker.command"` and `bash tools/launcher-tests/test-start-bun-tracker.sh`, plus a project-scoped process/port check if lifecycle behavior changed |
+
+## Branches, commits and PRs
+
+- **Remotes:** PRs go to `custom-private` (`MrBunUniverse/BunTracker-Dev`), base `main`. Always pass `--repo MrBunUniverse/BunTracker-Dev` to `gh` (bare `gh` targets upstream SlimeVR). Never push to `upstream`; push to `origin` or `public` only when the owner asks.
+- **Branch first:** never commit to `main` for PR work. Branch first (`feat/`, `fix/`, `docs/`, `chore/` prefixes). The live app runs from `main`, so after a PR is merged, fast-forward local `main` (`git merge --ff-only`).
+- **Pre-PR checks:** run the Verification table checks for every touched area, review staged files for secrets (see Safety), and keep one topic per PR.
+- **PR body:** include Summary, Changes, Verification (commands actually run + results), and Limitations/follow-ups.
+- **No AI attribution:** no Claude co-author, "Generated with", or other AI attribution lines in commits or PRs.
+- **Permissions:** agents may branch, commit, push, and open a PR without asking once work is done and reviewed. Merging needs the owner's explicit OK every time. Never force-push, rewrite published history, or delete remote branches without asking.
 
 ## Skills and rules
 
