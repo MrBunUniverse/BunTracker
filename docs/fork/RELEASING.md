@@ -30,7 +30,7 @@ The version lives in three files and must match across all of them:
 | Regular commits | Area prefix when helpful (`GUI:`, `Docs:`) | `GUI: add performance toggle` |
 | Release asset | `Bun-Tracker-vX.Y.Z-macos-<arch>.zip` | `Bun-Tracker-v0.4.0-macos-arm64.zip` |
 
-Check the built architecture with `lipo -archs "Bun Tracker.app/Contents/MacOS/"*` (currently `arm64`). The release ZIP is a checkout-dependent GUI build and does **not** include `slimevr.jar`; the server jar is built from the repo checkout and ships with its own notices (`META-INF/THIRD-PARTY-NOTICES.txt` plus merged per-dependency `META-INF/NOTICE*` and `META-INF/LICENSE*` files). Package the `.app` and license files with `ditto` so macOS bundle metadata is preserved (the `.app` also bundles the licenses under `Contents/Resources/licenses/`):
+Check the built architecture with `lipo -archs "Bun Tracker.app/Contents/MacOS/"*` (currently `arm64`). The release ZIP is a checkout-dependent GUI build and does **not** include `slimevr.jar`; the server jar is built from the repo checkout and ships with its own notices (`META-INF/THIRD-PARTY-NOTICES.txt` plus merged per-dependency `META-INF/NOTICE*` and `META-INF/LICENSE*` files). Package the `.app` and license files with `ditto` so macOS bundle metadata is preserved (the `.app` bundles `NOTICE`, `LICENSE`, `LICENSE-MIT`, the server `ThirdPartyNotices.txt`, and font licences under `Contents/Resources/licenses/`; the generated GUI and server third-party notices are embedded in the app and shown under Settings → Licenses, and are copied into the release ZIP by the command below):
 
 ```bash
 STAGE="$(mktemp -d)"
